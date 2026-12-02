@@ -6,12 +6,13 @@
 | --- | --- |
 | `adspend.core` | The landing contract (`CampaignDay`), accounts and their validation, money in micros, date windows, the rules every batch must pass, and the ports the service needs. No I/O. |
 | `adspend.connectors` | One adapter per API: Google Ads, Meta, TikTok and the NBU, plus the Google sign-in. Each validates answers at the boundary and maps them to the contract. `http.py` holds the shared retries, exact JSON decoding and raw pages. |
-| `adspend.storage` | The raw archive (gzipped JSON Lines on disk) and the landing tables (DuckDB). |
+| `adspend.storage` | The raw archive, gzipped JSON Lines on disk or in Cloud Storage in one format, and the landing tables in DuckDB or BigQuery, each with numbered migrations. |
 | `adspend.synthetic` | Deterministic campaigns and daily results for any account. |
 | `adspend.fakeads` | The fake APIs: the real paths, JSON and error envelopes, serving the synthetic data, with failures that can be injected. |
 | `adspend.ingest` | The use case: for each account fetch, archive, check and replace; for each run a report. |
 | `adspend.settings` | Configuration from the environment and `.env`, validated before anything runs. |
 | `adspend.cli` | The `adspend` command, and the only place that wires settings, connectors and storage together. |
+| `transform/` | The dbt project: staging views over the landing tables, money in UAH, the fact table, monthly reports and budget pacing, on DuckDB or BigQuery. |
 
 import-linter enforces the layers on every check:
 
@@ -45,6 +46,9 @@ depends on test doubles.
 6. The rows are checked: this account, inside the window, the account's currency, each
    campaign and day once. Then the window is deleted and inserted in one transaction.
 7. The run prints one line per account and exits with 1 if any account failed.
+8. `make transform` runs dbt on the same warehouse: source tests, the staging views, the
+   conversion at each day's NBU rate, the fact table and the reports, each followed by its
+   tests. A failed test stops what depends on it.
 
 ## The landing contract
 
@@ -67,6 +71,36 @@ One row per platform, account, campaign and day.
   which is the purchase value despite its name. Both can be set per account.
 - Days are the account's own calendar days, as every platform reports them.
 
+## The models
+
+```mermaid
+flowchart LR
+    lcd[(landing_campaign_day)] --> scd[stg_campaign_days]
+    lfx[(landing_fx_rate)] --> sfx[stg_fx_rates]
+    scd --> conv[int_campaign_days_in_uah]
+    sfx --> conv
+    conv --> fct[fct_campaign_days]
+    fct --> cpm[client_platform_months]
+    fct --> cm[client_months]
+    fct --> pace[client_pacing]
+    budgets[(budgets seed)] --> pace
+```
+
+- The staging views convert integer micros to currency units by multiplying by a decimal, so
+  the amounts stay exact; a test checks that each one converts back to its micros.
+- Each day converts at the NBU rate of its own day and currency, through a left join: a
+  missing rate leaves the amount in hryvnias empty, and the not-null test on the fact table
+  reports it instead of the spend vanishing.
+- The fact table holds additive measures, unrounded. The reports sum them, round at the end,
+  and compute ratios of sums: CTR, CPC, cost per conversion and ROAS are defined once, in
+  `macros/report_metrics.sql`.
+- Pacing compares spend through the last complete day with the budget's share for the days
+  elapsed. Within 10 % either way is on track; the projection extends the daily average to
+  the month. On the first of a month it reports how the previous month ended.
+- A singular test checks that every micro of landed spend reaches the fact table, so a join
+  can neither drop nor duplicate a row. dbt unit tests pin the conversion, the metrics and the
+  pacing with hand-made inputs.
+
 ## Decisions
 
 - **Extract and load, then model.** The connectors only normalize into the contract; the
@@ -83,9 +117,12 @@ One row per platform, account, campaign and day.
   prove access and the format of the answers but cannot show volume, pagination, splits
   or throttling. The fake serves deterministic synthetic data in each platform's own
   format and errors. The sandboxes and the live checks remain the reference for formats.
-- **DuckDB locally, BigQuery next.** The local landing tables mirror the planned BigQuery
-  schema behind the `LandingSink` port. Milestone 2 adds BigQuery and Cloud Storage
-  adapters for the same ports.
+- **DuckDB locally, BigQuery in the cloud.** Both implement the `LandingSink` port with the
+  same schema, and `ADSPEND_WAREHOUSE` picks one for ingest and dbt alike. BigQuery is loaded
+  with free load jobs into an expiring staging table, then one `MERGE ... ON FALSE` per
+  account replaces the window atomically; the `MERGE` statements of a process run one at a
+  time, because BigQuery cancels concurrent writes to a table.
+  [ADR 3](docs/adr/0003-bigquery-and-dbt.md) has the reasons.
 - **Explicit SQL migrations.** The schema is created by numbered migrations recorded in
   `schema_migrations`, not at startup with `IF NOT EXISTS`.
 
@@ -98,6 +135,7 @@ One row per platform, account, campaign and day.
 | Access | HTTP 401 and 403; Meta 10, 102, 190 and 200 to 299; TikTok 40001, 40104 and 40105; a revoked Google refresh token | Fails the account at once with the platform's message. A Google access token refused before it expires is refreshed and the call repeated once. |
 | Format | anything that does not parse into the expected models | Fails the account: usually an API change, which a retry would not fix. |
 | Contract | wrong currency, rows outside the window, repeated campaign days | Fails the account after archiving the raw pages; nothing is written. |
+| Storage | BigQuery or Cloud Storage refuses a write, after the client library's own retries | Fails the account; the staging table is dropped, and a window is never half replaced. |
 
 Anything else is a bug and stops the run with a traceback.
 
@@ -122,6 +160,10 @@ Meta or Google token can do more than read if its scopes allow), and the clients
   breaks the contract is refused before it reaches the landing tables.
 - **The fake platforms** accept any credential, so they listen on 127.0.0.1 by default and
   Compose publishes them on loopback only.
+- **Google Cloud** is reached with Application Default Credentials, never a key file. Project,
+  dataset and bucket names are checked against Google's rules before they are written into
+  SQL or object paths, the bucket blocks public access, archive objects are created and
+  never overwritten, and the dbt profile refuses any query over 1 GB.
 - **Supply chain:** dependencies install from `uv.lock`, CI actions are pinned to commit
   SHAs, and `pip-audit` checks the runtime dependencies on every push.
 
@@ -133,8 +175,10 @@ Meta or Google token can do more than read if its scopes allow), and the clients
   tests against both.
 - **A new metric:** a new migration, a field in `CampaignDay`, its mapping in each
   connector and the fake, and a test per connector.
-- **Another warehouse:** an adapter for `LandingSink` and one for `RawArchive`; nothing
-  else changes.
+- **Another warehouse:** an adapter for `LandingSink` and one for `RawArchive`, a dbt target,
+  and a dispatch for any macro whose SQL differs; nothing else changes.
+- **A new report:** a model under `transform/models/marts` built from `fct_campaign_days`,
+  its tests in `_marts.yml`, and a unit test for any logic beyond a sum.
 
 ## Operations
 
@@ -144,3 +188,6 @@ Meta or Google token can do more than read if its scopes allow), and the clients
   run ids sort by start time.
 - Exit codes: 0 when everything loaded, 1 when an account or the rates failed (each is
   listed), 2 for a configuration problem.
+- `dbt source freshness` warns when nothing has landed for 26 hours and fails after 50.
+- Staging tables in BigQuery are named `_stage_<run id>_<account>` and expire after six hours
+  if a run dies before dropping them.

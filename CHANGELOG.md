@@ -5,6 +5,30 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-02
+
+### Added
+
+- Landing tables in BigQuery: free load jobs into an expiring staging table and one `MERGE`
+  per account window, never streaming inserts; partitioned by day and clustered by account.
+- The raw archive in a Cloud Storage bucket, in the same format as on disk, created and never
+  overwritten.
+- `ADSPEND_WAREHOUSE` (`duckdb` or `bigquery`) and `ADSPEND_ARCHIVE` (`local` or `gcs`), with
+  Google Cloud reached through Application Default Credentials.
+- A dbt project for DuckDB and BigQuery: spend in hryvnias at each day's NBU rate, a fact
+  table, monthly reports per client and platform, and budget pacing from a budgets seed, with
+  data tests, unit tests, a reconciliation test and a source freshness check.
+- `adspend demo`, which lands synthetic data from the fake platforms run in process; `make
+  demo` now needs no second terminal and ends with the pacing.
+- `make transform`, a CI job that builds the models on DuckDB and compiles them for BigQuery,
+  and live checks against a throwaway BigQuery dataset and the bucket.
+- A Google Cloud setup guide and decision record 3.
+
+### Changed
+
+- Warehouse and archive failures are reported per account like platform failures, instead of
+  stopping the run.
+
 ### Fixed
 
 - `uv sync` installs Python 3.13, as the Docker image does. Without a pin, a machine with no
@@ -35,4 +59,5 @@ uses [semantic versioning](https://semver.org/).
 - A Docker image and a Compose stack, and CI with lint, import rules, strict types, tests,
   branch coverage, a dependency audit and a Docker run.
 
+[0.2.0]: https://github.com/lecorrr/adspend-platform/releases/tag/v0.2.0
 [0.1.0]: https://github.com/lecorrr/adspend-platform/releases/tag/v0.1.0

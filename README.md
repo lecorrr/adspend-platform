@@ -6,11 +6,12 @@ Daily ad spend and results from Google Ads, Meta and TikTok in one place, for an
 runs many clients' ad accounts. Connectors fetch each account's campaigns by day, keep every
 response as received, check the batch against one landing contract and replace the account's
 recent days in a single transaction, so a run can be repeated at any time and conversions that
-arrive late are picked up.
+arrive late are picked up. dbt models turn the landed days into spend in hryvnias, monthly
+client reports and budget pacing, on a local DuckDB file or on BigQuery.
 
-This is the first milestone of a platform planned on Google Cloud: a BigQuery warehouse
-modelled with dbt, Terraform, a Django app for budget pacing, billing in ERPNext and an
-assistant with MCP tools. The [roadmap](#roadmap) says what is built and what comes next.
+This is the second milestone of a platform planned on Google Cloud, with Terraform, a Django app
+for budgets, billing in ERPNext and an assistant with MCP tools still to come. The
+[roadmap](#roadmap) says what is built and what comes next.
 
 - Google Ads API v26 (GAQL over the REST search stream), Meta Marketing API v26.0 (campaign
   insights with cursor paging) and TikTok API for Business v1.3 (the integrated report).
@@ -23,11 +24,14 @@ assistant with MCP tools. The [roadmap](#roadmap) says what is built and what co
 - Retries with backoff and jitter that honour the waits each platform asks for. Errors are
   sorted into transient, access and format errors, and a failed account does not stop the
   others.
-- Raw responses archived as gzipped JSON Lines, so a window can be parsed again without
-  calling the platform.
+- Landing tables in DuckDB or BigQuery, raw responses as gzipped JSON Lines on disk or in Cloud
+  Storage. BigQuery is loaded with free load jobs and one `MERGE` per window, never streaming
+  inserts, to stay in the free tier.
+- dbt models with data tests, unit tests and a check that every micro of spend reaches the
+  reports; CI builds them on DuckDB and compiles them for BigQuery.
 - A local fake of all four APIs with deterministic synthetic data, because sandbox ad
   accounts report no metrics. It can inject throttling and server errors.
-- Checks against the real sandboxes with `make live`.
+- Checks against the real sandboxes and Google Cloud with `make live`.
 
 ## How it works
 
@@ -45,39 +49,45 @@ flowchart LR
     tiktok --> connectors
     nbu --> connectors
     connectors --> ingest[Ingest]
-    ingest --> raw[(Raw archive)]
+    ingest --> raw[(Raw archive: disk or Cloud Storage)]
     ingest --> checks{Landing contract}
-    checks --> landing[(Landing tables)]
+    checks --> landing[(Landing tables: DuckDB or BigQuery)]
+    landing --> dbt[dbt models]
+    budgets[Budgets] --> dbt
+    dbt --> reports[(Reports and pacing)]
 ```
 
 For each account the ingest service asks the platform for the account's currency and checks
 it against the configuration, fetches the campaign results per day, archives the raw pages,
 checks the rows (this account, inside the window, one currency, each campaign and day once)
-and replaces the window. [ARCHITECTURE.md](ARCHITECTURE.md) covers the modules, the landing
-contract, the decisions and the threat model.
+and replaces the window. dbt then converts every day at that day's NBU rate and builds the
+reports. [ARCHITECTURE.md](ARCHITECTURE.md) covers the modules, the landing contract, the
+models, the decisions and the threat model.
 
 ## Quick start
 
-Needs Python 3.13 and [uv](https://docs.astral.sh/uv/).
+Needs [uv](https://docs.astral.sh/uv/); it brings Python 3.13 if the machine lacks it.
 
 ```sh
 make install
-make fake-ads     # in one terminal: the fake platforms on 127.0.0.1:8070
-make demo         # in another: 90 days for 8 accounts, the exchange rates, then the totals
+make demo         # 120 days of synthetic data for 8 accounts, the models, then budget pacing
 ```
 
-With Docker instead: `make up`. The totals look like this (the synthetic data follows the
-calendar, so the numbers change from day to day):
+`adspend demo` runs the fake platforms in process, so nothing else has to be started; with
+Docker, `make up` lands the data over HTTP from the fake platforms' container instead. As of
+20 November 2026, the pacing looks like this:
 
 ```
-google_ads:5551230001              UAH     270 rows  2026-09-04..2026-12-02  spend       900,712.68
-google_ads:5551230002              EUR     180 rows  2026-09-04..2026-12-02  spend        21,689.70
-meta:1023456789012341              UAH     180 rows  2026-09-04..2026-12-02  spend       657,296.87
-tiktok:7301234567890123453         USD     270 rows  2026-09-04..2026-12-02  spend        12,622.95
+| client_id   | budget_uah | spend_to_date_uah | pacing | projected_spend_uah | status   |
+| ----------- | ---------- | ----------------- | ------ | ------------------- | -------- |
+| demo-store  |    480,000 |        247,810.03 |  0.815 |          391,278.99 | under    |
+| kvitka      |    500,000 |        311,305.52 |  0.983 |          491,535.03 | on_track |
+| nordic-gear |    650,000 |        498,911.36 |  1.212 |          787,754.77 | over     |
 ```
 
-The data lands in `data/landing.duckdb`, which any DuckDB client can query; the raw
-responses are under `data/raw/`.
+The landing tables are in `data/landing.duckdb` and the models in `data/analytics.duckdb`
+(schema `analytics`); any DuckDB client can query them. The raw responses are under
+`data/raw/`.
 
 ## Accounts
 
@@ -102,21 +112,35 @@ conversions = { count = ["omni_purchase"], value = ["omni_purchase"] }  # option
 `conversions` names the Meta action types or TikTok metrics that count as conversions and
 as their value; Google Ads uses the conversion actions set as primary in the account.
 
+## Models
+
+| Model | Grain | What it holds |
+| --- | --- | --- |
+| `fct_campaign_days` | campaign, day | Additive measures in the account's currency and in UAH at the day's NBU rate. |
+| `client_platform_months` | client, platform, month | Spend, conversions and their value in UAH; CTR, CPC, cost per conversion, ROAS. |
+| `client_months` | client, month | The same across platforms. |
+| `client_pacing` | client | This month's spend through yesterday against the budget's share, the month-end projection and a status: under, on track, over or no budget. |
+
+Budgets come from [transform/seeds/budgets.csv](transform/seeds/budgets.csv) until the Django
+app of milestone 4 manages them. `make transform` builds and tests the models on the warehouse
+`ADSPEND_WAREHOUSE` names; `AS_OF=YYYY-MM-DD` reports as of another day.
+
 ## Commands
 
 | Command | What it does |
 | --- | --- |
 | `adspend ingest` | Fetches every account's lookback window into the landing tables. `--platform`, `--client`, `--days N` or `--since` and `--until` narrow it. |
 | `adspend fx` | Fetches the NBU rates for the accounts' currencies, USD and EUR. |
+| `adspend demo` | Lands synthetic data from the fake platforms in process: `--as-of` and `--days`. |
 | `adspend accounts` | Checks each account against its platform: access, currency, time zone. |
 | `adspend totals` | Rows, days and spend per account in the landing tables. |
-| `adspend fake-ads` | Serves the fake platforms. `--failure-rate 0.2` throttles a fifth of the requests. |
+| `adspend fake-ads` | Serves the fake platforms over HTTP. `--failure-rate 0.2` throttles a fifth of the requests. |
 | `adspend auth google-ads` | Signs in to Google once and prints the refresh token for `.env`. |
 
-`ingest` and `fx` exit with 1 when an account or the rates failed, and with 2 when the
+`ingest`, `fx` and `demo` exit with 1 when an account or the rates failed, and with 2 when the
 configuration is wrong; the message names the file or the variable.
 
-## Sandboxes and live mode
+## Sandboxes, live mode and Google Cloud
 
 [docs/setup/accounts.md](docs/setup/accounts.md) walks through the Google Ads test accounts,
 the Meta sandbox ad account and the TikTok sandbox, and where each value in `.env` comes from.
@@ -129,6 +153,9 @@ uv run adspend accounts           # every account should print ok
 make live                         # the checks against the real APIs
 ```
 
+[docs/setup/google-cloud.md](docs/setup/google-cloud.md) sets up BigQuery and the bucket
+within the free tier, with your own Google credentials and no key files.
+
 ## Configuration
 
 Settings come from the environment or `.env` ([.env.example](.env.example) lists them all).
@@ -136,8 +163,12 @@ Settings come from the environment or `.env` ([.env.example](.env.example) lists
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `ADSPEND_MODE` | `synthetic` | `synthetic` uses the fake platforms; `live` calls the real APIs. |
+| `ADSPEND_WAREHOUSE` | `duckdb` | Where the landing tables and the models live: `duckdb` or `bigquery`. |
+| `ADSPEND_ARCHIVE` | `local` | Where raw responses go: `local` or `gcs`. |
 | `ADSPEND_ACCOUNTS_FILE` | `config/accounts.synthetic.toml` | The clients and accounts. |
-| `ADSPEND_DATA_DIR` | `data` | Landing tables and raw archive. |
+| `ADSPEND_DATA_DIR` | `data` | The local DuckDB files and raw archive. |
+| `ADSPEND_BIGQUERY__PROJECT` |  | The Google Cloud project, for BigQuery and Cloud Storage. |
+| `ADSPEND_GCS__BUCKET` |  | The bucket for the raw archive. |
 | `ADSPEND_FAKE_ADS_URL` | `http://127.0.0.1:8070` | The fake platforms, in synthetic mode. |
 | `ADSPEND_CONCURRENCY` | `4` | Accounts fetched at the same time. |
 | `ADSPEND_RETRY_ATTEMPTS` | `5` | Tries per request for transient errors. |
@@ -147,22 +178,24 @@ Settings come from the environment or `.env` ([.env.example](.env.example) lists
 
 ```sh
 make check        # format, lint, import rules, strict types, tests with branch coverage
+make transform    # the dbt models with their data and unit tests
 ```
 
 The core has no I/O, and import-linter keeps it that way: connectors, storage and the fake
 platforms are adapters, and only the CLI wires them together. The tests run every connector
 against the fake platforms in process and against canned answers for the failures the fake
-does not produce; one test ingests 45 days for all 8 accounts and checks that every micro of
-spend lands. Each rule was checked by planting a bug and watching a test fail.
-[CONTRIBUTING.md](CONTRIBUTING.md) has the conventions.
+does not produce; the BigQuery and Cloud Storage adapters run against recording fakes of their
+clients. One test ingests 45 days for all 8 accounts and checks that every micro of spend
+lands. Each rule of the code and of the models was checked by planting a bug and watching a
+test fail. [CONTRIBUTING.md](CONTRIBUTING.md) has the conventions.
 
 ## Roadmap
 
 | Milestone | Scope | Status |
 | --- | --- | --- |
 | 1 | Connectors, fake platforms, local landing tables, CI | Done in 0.1.0 |
-| 2 | BigQuery landing tables and dbt models: spend in UAH, daily pacing, client reports | Next |
-| 3 | Terraform for Google Cloud: BigQuery, Cloud Run jobs, Scheduler, Secret Manager, budget alerts | Planned |
+| 2 | BigQuery and Cloud Storage adapters; dbt models: spend in UAH, client reports, pacing | Done in 0.2.0 |
+| 3 | Terraform for Google Cloud: BigQuery, Cloud Run jobs, Scheduler, Secret Manager, budget alerts | Next |
 | 4 | Django app on Cloud Run: clients, budgets, pacing alerts | Planned |
 | 5 | Monthly billing in ERPNext from the warehouse | Planned |
 | 6 | An assistant with an MCP server over the warehouse, n8n alerts, evaluations | Planned |

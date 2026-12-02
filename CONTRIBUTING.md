@@ -5,6 +5,7 @@
 ```sh
 make install      # uv sync --locked: the project, the dev tools and the fake platforms
 make check        # what CI runs; it has to pass before a change is merged
+make demo         # synthetic data, then the models
 ```
 
 ## Changes
@@ -29,6 +30,15 @@ make check        # what CI runs; it has to pass before a change is merged
   on. Anything else is a bug and should crash.
 - The schema changes only through a new migration in `storage/duckdb_landing.py`; an
   applied migration is never edited.
+
+## Models
+
+- A model's SQL must run on DuckDB and BigQuery. Dates go through the macros in
+  `transform/macros/dates.sql`, money through `micros_to_units`; anything else that differs
+  between the engines gets a dispatched macro, not an `if` in the model.
+- Facts hold additive measures; ratios and rounding live in the reports, defined once in
+  `report_metrics`.
+- Every model has its keys tested, and logic beyond a sum has a dbt unit test.
 
 ## Tests
 
