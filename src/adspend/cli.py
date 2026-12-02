@@ -1,7 +1,12 @@
-"""The `adspend` command: the fake platforms, ingestion, exchange rates and account checks."""
+"""The `adspend` command: the fake platforms, ingestion, exchange rates, account checks and the
+daily run that lands the data and builds the models."""
 
 import argparse
+import json
 import logging
+import os
+import shutil
+import subprocess
 import sys
 import webbrowser
 from collections.abc import Callable, Sequence
@@ -47,7 +52,17 @@ log = logging.getLogger("adspend")
 _REPORTING_CURRENCIES = frozenset({"UAH", "USD", "EUR"})
 _SIGN_IN_TIMEOUT_S = 300
 _FAKEADS_EXTRA = "the fake platforms need their extra: uv sync --extra fakeads"
+_TRANSFORM_EXTRA = (
+    "building the models needs dbt: uv sync --extra transform for DuckDB, "
+    "or --extra transform-bigquery for BigQuery"
+)
 _FX_DEFAULT_DAYS = 7
+_SEED = 42
+# The agency's calendar day: what "today" means for the demo, the daily run and the reports.
+_AGENCY_TIMEZONE = "Europe/Kyiv"
+# The daily run in synthetic mode lands this many days again each time, so a new warehouse has
+# months of history after its first run.
+_DAILY_SYNTHETIC_DAYS = 120
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -80,7 +95,7 @@ def _parser() -> argparse.ArgumentParser:
     fake = commands.add_parser("fake-ads", help="serve the fake ad platforms with synthetic data")
     fake.add_argument("--host", default="127.0.0.1")
     fake.add_argument("--port", type=int, default=8070)
-    fake.add_argument("--seed", type=int, default=42)
+    fake.add_argument("--seed", type=int, default=_SEED)
     fake.add_argument(
         "--failure-rate",
         type=_probability,
@@ -97,8 +112,14 @@ def _parser() -> argparse.ArgumentParser:
         "--as-of", type=date.fromisoformat, help="the last day, as today (default: today)"
     )
     demo.add_argument("--days", type=_positive, default=90, help="days up to --as-of")
-    demo.add_argument("--seed", type=int, default=42)
+    demo.add_argument("--seed", type=int, default=_SEED)
     demo.set_defaults(handler=_demo)
+
+    daily = commands.add_parser(
+        "daily",
+        help="the scheduled run: land the latest data, then build and test the models with dbt",
+    )
+    daily.set_defaults(handler=_daily)
 
     ingest = commands.add_parser("ingest", help="fetch campaign results into the landing tables")
     ingest.add_argument("--platform", type=Platform, action="append", choices=list(Platform))
@@ -175,16 +196,45 @@ def _fx(args: argparse.Namespace, settings: Settings) -> int:
 
 
 def _demo(args: argparse.Namespace, settings: Settings) -> int:
+    run = Run.start()
+    as_of: date = args.as_of or local_today(run.started_at, _AGENCY_TIMEZONE)
+    return _land_synthetic(settings, run, as_of, args.days, args.seed)
+
+
+def _daily(args: argparse.Namespace, settings: Settings) -> int:
+    """Land the latest data the way the mode says, then build the models as of the same day.
+
+    Each step runs even when the one before it failed, so the models still refresh with what did
+    land; the exit status is 1 when anything failed, which marks the job's execution as failed.
+    """
+    run = Run.start()
+    as_of = local_today(run.started_at, _AGENCY_TIMEZONE)
+    # Checked before anything lands: a job without dbt or its project is a broken deployment.
+    build = _dbt_build(settings, as_of)
+    if settings.mode == "synthetic":
+        landed = _land_synthetic(settings, run, as_of, _DAILY_SYNTHETIC_DAYS, _SEED)
+    else:
+        clients = _clients(settings)
+        rates = trailing_window(as_of, _FX_DEFAULT_DAYS)
+        rated = _load_fx(settings, run, rates, _currencies(clients), _http_client)
+        ingested = _load(settings, run, all_accounts(clients), lookback_windows(run), _http_client)
+        landed = max(rated, ingested)
+    built = _run_dbt(build, settings)
+    print(f"daily run {run.id} as of {as_of}: landing {_outcome(landed)}, models {_outcome(built)}")
+    return max(landed, built)
+
+
+def _land_synthetic(settings: Settings, run: Run, as_of: date, days: int, seed: int) -> int:
+    """Every account's synthetic results and the exchange rates, from the fake platforms run in
+    process: no server and no credentials."""
     try:
         from adspend.fakeads import create_app
         from adspend.synthetic import SyntheticAds
     except ImportError as e:
         raise ConfigError(_FAKEADS_EXTRA) from e
     clients = _clients(settings)
-    run = Run.start()
-    as_of: date = args.as_of or local_today(run.started_at, "Europe/Kyiv")
-    window = trailing_window(as_of, args.days)
-    app = create_app(SyntheticAds(clients, seed=args.seed), as_of=lambda: as_of)
+    window = trailing_window(as_of, days)
+    app = create_app(SyntheticAds(clients, seed=seed), as_of=lambda: as_of)
     fake = settings.model_copy(update={"mode": "synthetic", "fake_ads_url": "http://fake-ads"})
 
     def in_process(settings: Settings) -> httpx.AsyncClient:
@@ -195,6 +245,61 @@ def _demo(args: argparse.Namespace, settings: Settings) -> int:
     landed = _load(fake, run, all_accounts(clients), lambda _: window, in_process)
     rated = _load_fx(fake, run, window, _currencies(clients), in_process)
     return max(landed, rated)
+
+
+def _dbt_build(settings: Settings, as_of: date) -> list[str]:
+    """The `dbt build` command for the project in ADSPEND_TRANSFORM_DIR as of the given day. dbt
+    comes from this program's own environment, so its adapters are the ones installed with it."""
+    project = settings.transform_dir
+    if not (project / "dbt_project.yml").is_file():
+        raise ConfigError(f"no dbt project in {project}; set ADSPEND_TRANSFORM_DIR")
+    dbt = shutil.which("dbt", path=str(_venv_bin()))
+    if dbt is None:
+        raise ConfigError(_TRANSFORM_EXTRA)
+    return [
+        dbt,
+        "build",
+        "--project-dir",
+        str(project),
+        "--profiles-dir",
+        str(project),
+        "--vars",
+        json.dumps({"as_of": as_of.isoformat()}),
+    ]
+
+
+def _run_dbt(command: list[str], settings: Settings) -> int:
+    """0 when every model and test passed, otherwise 1; dbt's own output says what failed."""
+    # dbt writes to the same output; what this process printed so far goes first.
+    sys.stdout.flush()
+    # A fixed command from this environment, no shell.
+    built = subprocess.run(command, env=_dbt_environment(settings), check=False)  # noqa: S603
+    return 0 if built.returncode == 0 else 1
+
+
+def _dbt_environment(settings: Settings) -> dict[str, str]:
+    """The environment with what transform/profiles.yml and the sources read, taken from these
+    settings: dbt reads only the environment, and these may have come from a settings file."""
+    bigquery = settings.bigquery
+    warehouse = {
+        "ADSPEND_WAREHOUSE": settings.warehouse,
+        "ADSPEND_DATA_DIR": str(settings.data_dir),
+        "ADSPEND_BIGQUERY__LOCATION": bigquery.location,
+        "ADSPEND_BIGQUERY__LANDING_DATASET": bigquery.landing_dataset,
+        "ADSPEND_BIGQUERY__ANALYTICS_DATASET": bigquery.analytics_dataset,
+    }
+    if bigquery.project:
+        warehouse["ADSPEND_BIGQUERY__PROJECT"] = bigquery.project
+    return {**os.environ, **warehouse}
+
+
+def _venv_bin() -> Path:
+    """Where this interpreter's environment keeps its commands; an extra puts dbt there."""
+    return Path(sys.executable).parent
+
+
+def _outcome(code: int) -> str:
+    return "ok" if code == 0 else "FAILED"
 
 
 type HttpClientFor = Callable[[Settings], httpx.AsyncClient]

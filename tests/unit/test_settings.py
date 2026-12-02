@@ -89,6 +89,36 @@ def test_settings_are_read_from_the_env_file(tmp_path: Path) -> None:
     assert settings.concurrency == 2
 
 
+def test_a_named_settings_file_is_read_instead_of_env(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    (tmp_path / ".env").write_text("ADSPEND_RETRY_ATTEMPTS=9\n", encoding="utf-8")
+    mounted = tmp_path / "secrets" / "adspend.env"
+    mounted.parent.mkdir()
+    mounted.write_text(
+        "ADSPEND_MODE=live\nADSPEND_META__ACCESS_TOKEN=from-secret\nADSPEND_CONCURRENCY=3\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("ADSPEND_ENV_FILE", str(mounted))
+    monkeypatch.setenv("ADSPEND_CONCURRENCY", "7")
+
+    settings = load_settings()
+
+    assert settings.meta_config().access_token == "from-secret"
+    assert settings.retry_attempts == 5
+    assert settings.concurrency == 7
+
+
+@pytest.mark.parametrize("name", ["missing.env", "."])
+def test_a_named_settings_file_that_is_not_there_stops_at_startup(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str
+) -> None:
+    monkeypatch.setenv("ADSPEND_ENV_FILE", str(tmp_path / name))
+
+    with pytest.raises(ConfigError, match=r"ADSPEND_ENV_FILE names .+, which is not a file"):
+        load_settings()
+
+
 @pytest.mark.parametrize(
     ("name", "value"),
     [

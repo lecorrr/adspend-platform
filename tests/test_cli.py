@@ -1,5 +1,8 @@
+import json
+import shutil
+import sys
 from collections.abc import Callable
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -9,12 +12,12 @@ import pytest
 
 from adspend import cli
 from adspend.connectors.google_oauth import AuthorizationRequest
-from adspend.core.models import Client
+from adspend.core.models import Client, Run
 from adspend.fakeads import Failures, create_app
 from adspend.settings import Settings
 from adspend.synthetic import SyntheticAds
 from tests.google_fakes import FakeBigQuery, FakeStorage
-from tests.support import SYNTHETIC_ACCOUNTS, json_response
+from tests.support import NOW, ROOT, SYNTHETIC_ACCOUNTS, json_response
 
 Main = Callable[..., tuple[int, str, str]]
 
@@ -307,3 +310,207 @@ def test_the_demo_lands_the_same_numbers_on_every_machine(run: Main) -> None:
     assert len(totals) == 8
     # The synthetic data is a function of the seed and the dates; a change here is deliberate.
     assert totals["google_ads:5551230001"] == "900,712.68"
+
+
+TRANSFORM = str(ROOT / "transform")
+# The variables transform/profiles.yml and the sources read.
+DBT_SETTINGS = (
+    "ADSPEND_WAREHOUSE",
+    "ADSPEND_DATA_DIR",
+    "ADSPEND_BIGQUERY__PROJECT",
+    "ADSPEND_BIGQUERY__LOCATION",
+    "ADSPEND_BIGQUERY__LANDING_DATASET",
+    "ADSPEND_BIGQUERY__ANALYTICS_DATASET",
+)
+
+
+@pytest.fixture
+def dbt(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """A dbt in the program's environment that records its arguments and the settings it saw,
+    and exits with FAKE_DBT_EXIT; the daily run is checked here, the models by dbt build."""
+    bin_dir = tmp_path / "venv-bin"
+    bin_dir.mkdir()
+    calls = tmp_path / "dbt-calls.jsonl"
+    script = bin_dir / "dbt"
+    script.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, sys\n"
+        f"names = {DBT_SETTINGS!r}\n"
+        "seen = {name: os.environ.get(name) for name in names}\n"
+        f"with open({str(calls)!r}, 'a', encoding='utf-8') as out:\n"
+        "    out.write(json.dumps({'args': sys.argv[1:], 'settings': seen}) + '\\n')\n"
+        "sys.exit(int(os.environ.get('FAKE_DBT_EXIT', '0')))\n",
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+    monkeypatch.setattr(cli, "_venv_bin", lambda: bin_dir)
+    monkeypatch.setenv("ADSPEND_TRANSFORM_DIR", TRANSFORM)
+    return calls
+
+
+@pytest.fixture
+def on_2_december(monkeypatch: pytest.MonkeyPatch) -> None:
+    start = Run.start
+    monkeypatch.setattr(Run, "start", staticmethod(lambda now=None: start(NOW)))
+
+
+def _dbt_calls(calls: Path) -> list[dict[str, Any]]:
+    if not calls.exists():
+        return []
+    return [json.loads(line) for line in calls.read_text(encoding="utf-8").splitlines()]
+
+
+def _live_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Live mode; the fake platforms in process stand in for the real hosts."""
+    monkeypatch.setenv("ADSPEND_MODE", "live")
+    for name in (
+        "ADSPEND_GOOGLE_ADS__CLIENT_ID",
+        "ADSPEND_GOOGLE_ADS__CLIENT_SECRET",
+        "ADSPEND_GOOGLE_ADS__REFRESH_TOKEN",
+        "ADSPEND_META__ACCESS_TOKEN",
+        "ADSPEND_TIKTOK__ACCESS_TOKEN",
+    ):
+        monkeypatch.setenv(name, "sandbox")
+
+
+def _build_as_of(day: str) -> list[str]:
+    vars_ = json.dumps({"as_of": day})
+    return ["build", "--project-dir", TRANSFORM, "--profiles-dir", TRANSFORM, "--vars", vars_]
+
+
+@pytest.mark.usefixtures("on_2_december")
+def test_daily_lands_synthetic_data_then_builds_the_models_as_of_that_day(
+    run: Main, dbt: Path, tmp_path: Path
+) -> None:
+    code, out, _ = run("daily")
+
+    assert code == 0
+    assert "8 of 8 accounts loaded" in out
+    # 120 days up to 2 December in Kyiv, for the campaigns and the rates alike.
+    assert "exchange rates 2026-08-05..2026-12-02" in out
+    assert _landed(tmp_path, "SELECT min(day), max(day) FROM landing_campaign_day") == [
+        (date(2026, 8, 5), date(2026, 12, 2))
+    ]
+    [call] = _dbt_calls(dbt)
+    assert call["args"] == _build_as_of("2026-12-02")
+    assert call["settings"]["ADSPEND_WAREHOUSE"] == "duckdb"
+    assert call["settings"]["ADSPEND_DATA_DIR"] == str(tmp_path / "data")
+    assert out.rstrip().endswith("as of 2026-12-02: landing ok, models ok")
+
+
+def test_daily_reports_as_of_the_day_in_kyiv(
+    run: Main, dbt: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    start = Run.start
+    # 00:30 on 2 December in Kyiv.
+    late = datetime(2026, 12, 1, 22, 30, tzinfo=UTC)
+    monkeypatch.setattr(Run, "start", staticmethod(lambda now=None: start(late)))
+
+    code, out, _ = run("daily")
+
+    assert code == 0
+    assert "exchange rates 2026-08-05..2026-12-02" in out
+    assert [call["args"] for call in _dbt_calls(dbt)] == [_build_as_of("2026-12-02")]
+
+
+@pytest.mark.usefixtures("on_2_december")
+def test_daily_still_builds_the_models_when_an_account_fails(
+    run: Main, dbt: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _live_credentials(monkeypatch)
+
+    code, out, _ = run("--accounts", str(_with_unknown_account(tmp_path)), "daily")
+
+    assert code == 1
+    assert "FAIL meta:555" in out
+    assert len(_dbt_calls(dbt)) == 1
+    assert out.rstrip().endswith("landing FAILED, models ok")
+
+
+def test_daily_fails_when_a_model_or_a_test_fails(
+    run: Main, dbt: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FAKE_DBT_EXIT", "2")
+
+    code, out, _ = run("daily")
+
+    assert code == 1
+    assert out.rstrip().endswith("landing ok, models FAILED")
+
+
+@pytest.mark.usefixtures("on_2_december")
+def test_daily_in_live_mode_fetches_the_rates_and_each_accounts_lookback(
+    run: Main, dbt: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _live_credentials(monkeypatch)
+
+    code, out, _ = run("daily")
+
+    assert code == 0
+    assert "exchange rates 2026-11-26..2026-12-02" in out
+    assert "8 of 8 accounts loaded" in out
+    assert [call["args"] for call in _dbt_calls(dbt)] == [_build_as_of("2026-12-02")]
+
+
+@pytest.mark.usefixtures("on_2_december")
+def test_daily_points_dbt_at_the_warehouse_named_in_the_settings_file(
+    run: Main, dbt: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    mounted = tmp_path / "adspend.env"
+    mounted.write_text(
+        "ADSPEND_WAREHOUSE=bigquery\nADSPEND_ARCHIVE=gcs\n"
+        "ADSPEND_BIGQUERY__PROJECT=adspend-demo\nADSPEND_BIGQUERY__ANALYTICS_DATASET=reports\n"
+        "ADSPEND_GCS__BUCKET=adspend-raw\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("ADSPEND_ENV_FILE", str(mounted))
+    warehouse, storage = FakeBigQuery(), FakeStorage()
+    monkeypatch.setattr("google.cloud.bigquery.Client", lambda **_: warehouse)
+    monkeypatch.setattr("google.cloud.storage.Client", lambda **_: storage)
+
+    code, _, _ = run("daily")
+
+    assert code == 0
+    assert len(warehouse.merges()) == 9
+    [call] = _dbt_calls(dbt)
+    assert {
+        name: call["settings"][name] for name in DBT_SETTINGS if name != "ADSPEND_DATA_DIR"
+    } == {
+        "ADSPEND_WAREHOUSE": "bigquery",
+        "ADSPEND_BIGQUERY__PROJECT": "adspend-demo",
+        "ADSPEND_BIGQUERY__LOCATION": "US",
+        "ADSPEND_BIGQUERY__LANDING_DATASET": "adspend_landing",
+        "ADSPEND_BIGQUERY__ANALYTICS_DATASET": "reports",
+    }
+
+
+def test_daily_without_dbt_stops_before_landing_anything(
+    run: Main, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(cli, "_venv_bin", lambda: tmp_path)
+    monkeypatch.setenv("ADSPEND_TRANSFORM_DIR", TRANSFORM)
+
+    code, _, err = run("daily")
+
+    assert code == 2
+    assert "needs dbt: uv sync --extra transform" in err
+    assert not (tmp_path / "data").exists()
+
+
+def test_daily_without_the_dbt_project_names_the_setting(
+    run: Main, dbt: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("ADSPEND_TRANSFORM_DIR", str(tmp_path / "nowhere"))
+
+    code, _, err = run("daily")
+
+    assert code == 2
+    assert "no dbt project in" in err
+    assert "ADSPEND_TRANSFORM_DIR" in err
+    assert _dbt_calls(dbt) == []
+
+
+def test_dbt_is_looked_up_beside_this_interpreter() -> None:
+    assert cli._venv_bin() == Path(sys.executable).parent
+    # The development environment installs the transform extra, so its dbt is there.
+    assert shutil.which("dbt", path=str(cli._venv_bin())) is not None

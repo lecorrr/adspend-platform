@@ -4,8 +4,11 @@ In synthetic mode every platform is the local fake server and no credential is n
 mode the connectors call the real APIs, sandbox or production depending on the accounts, and the
 credentials for each platform in use must be set. Independently, the landing tables live in a
 local DuckDB file or in BigQuery, and the raw archive on disk or in Cloud Storage.
+
+ADSPEND_ENV_FILE names a file to read instead of .env; the Cloud Run job mounts its secrets as one.
 """
 
+import os
 from pathlib import Path
 from typing import Literal
 
@@ -73,13 +76,19 @@ class GcsSettings(BaseModel):
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_prefix="ADSPEND_", env_nested_delimiter="__", env_file=".env", extra="ignore"
+        env_prefix="ADSPEND_",
+        env_nested_delimiter="__",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
     )
 
     mode: Literal["synthetic", "live"] = "synthetic"
     fake_ads_url: str = "http://127.0.0.1:8070"
     accounts_file: Path = Path("config/accounts.synthetic.toml")
     data_dir: Path = Path("data")
+    # The dbt project that `adspend daily` builds; its profiles.yml lives in the same folder.
+    transform_dir: Path = Path("transform")
     http_timeout_s: float = Field(default=60.0, gt=0)
     retry_attempts: int = Field(default=5, ge=1)
     concurrency: int = Field(default=4, ge=1)
@@ -154,9 +163,16 @@ class Settings(BaseSettings):
 
 
 def load_settings() -> Settings:
-    """The settings, or a ConfigError that names each variable that is wrong."""
+    """The settings, or a ConfigError that names each variable that is wrong.
+
+    A missing .env is fine, but a file that ADSPEND_ENV_FILE names has to exist: without it, a
+    job would run without its credentials.
+    """
+    env_file = os.environ.get("ADSPEND_ENV_FILE") or None
+    if env_file is not None and not Path(env_file).is_file():
+        raise ConfigError(f"ADSPEND_ENV_FILE names {env_file}, which is not a file")
     try:
-        return Settings()
+        return Settings(_env_file=env_file or ".env")
     except ValidationError as e:
         problems = "; ".join(
             f"ADSPEND_{'__'.join(str(part) for part in item['loc']).upper()}: {item['msg']}"
