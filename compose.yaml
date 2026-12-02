@@ -1,0 +1,54 @@
+name: adspend-platform
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+x-hardened: &hardened
+  user: "10001:10001"
+  read_only: true
+  tmpfs:
+    - /tmp
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging: *logging
+
+services:
+  # The fake Google Ads, Meta, TikTok and NBU APIs with synthetic results.
+  fake-ads:
+    <<: *hardened
+    image: adspend-platform:${APP_VERSION:-local}
+    build: .
+    command: ["fake-ads", "--host", "0.0.0.0", "--port", "8070"]
+    ports:
+      - 127.0.0.1:${FAKE_ADS_PORT:-8070}:8070
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8070/health', timeout=2)
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  # One-off commands: docker compose run --rm adspend ingest --days 90
+  adspend:
+    <<: *hardened
+    image: adspend-platform:${APP_VERSION:-local}
+    pull_policy: never
+    environment:
+      ADSPEND_MODE: synthetic
+      ADSPEND_FAKE_ADS_URL: http://fake-ads:8070
+    volumes:
+      - adspend-data:/data
+    depends_on:
+      fake-ads:
+        condition: service_healthy
+    profiles: [jobs]
+
+volumes:
+  adspend-data:
