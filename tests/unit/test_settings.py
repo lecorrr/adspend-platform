@@ -95,6 +95,11 @@ def test_settings_are_read_from_the_env_file(tmp_path: Path) -> None:
         ("ADSPEND_MODE", "production"),
         ("ADSPEND_CONCURRENCY", "0"),
         ("ADSPEND_HTTP_TIMEOUT_S", "-1"),
+        ("ADSPEND_WAREHOUSE", "snowflake"),
+        ("ADSPEND_ARCHIVE", "s3"),
+        ("ADSPEND_BIGQUERY__PROJECT", "My Project"),
+        ("ADSPEND_BIGQUERY__LANDING_DATASET", "landing-data"),
+        ("ADSPEND_GCS__BUCKET", "Bad_Bucket!"),
     ],
 )
 def test_invalid_values_stop_at_startup(
@@ -104,3 +109,31 @@ def test_invalid_values_stop_at_startup(
 
     with pytest.raises(ConfigError, match=f"invalid settings: {name}: "):
         load_settings()
+
+
+@pytest.mark.parametrize(
+    ("build", "missing"),
+    [
+        (Settings.bigquery_project, "The BigQuery warehouse needs ADSPEND_BIGQUERY__PROJECT"),
+        (Settings.gcs_bucket, "The Cloud Storage archive needs ADSPEND_GCS__BUCKET"),
+    ],
+)
+def test_google_cloud_needs_its_names(build: Callable[[Settings], object], missing: str) -> None:
+    with pytest.raises(ConfigError, match=f"{missing}.*docs/setup/google-cloud.md"):
+        build(Settings())
+
+
+def test_google_cloud_defaults_fit_the_free_tier(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ADSPEND_BIGQUERY__PROJECT", "adspend-demo")
+    monkeypatch.setenv("ADSPEND_GCS__BUCKET", "adspend-demo-raw")
+
+    settings = load_settings()
+
+    assert (settings.warehouse, settings.archive) == ("duckdb", "local")
+    assert settings.bigquery_project() == "adspend-demo"
+    assert settings.bigquery.location == "US"
+    assert (settings.bigquery.landing_dataset, settings.bigquery.analytics_dataset) == (
+        "adspend_landing",
+        "adspend_analytics",
+    )
+    assert settings.gcs_bucket() == "adspend-demo-raw"

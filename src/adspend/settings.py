@@ -2,7 +2,8 @@
 
 In synthetic mode every platform is the local fake server and no credential is needed. In live
 mode the connectors call the real APIs, sandbox or production depending on the accounts, and the
-credentials for each platform in use must be set.
+credentials for each platform in use must be set. Independently, the landing tables live in a
+local DuckDB file or in BigQuery, and the raw archive on disk or in Cloud Storage.
 """
 
 from pathlib import Path
@@ -19,7 +20,13 @@ from adspend.core.errors import ConfigError
 
 # What the fake server accepts in place of every credential.
 _SYNTHETIC_CREDENTIAL = "synthetic"
-_SETUP_DOC = "docs/setup/accounts.md"
+_ACCOUNTS_DOC = "docs/setup/accounts.md"
+_GOOGLE_CLOUD_DOC = "docs/setup/google-cloud.md"
+# Google's rules for project ids, dataset names and bucket names; they also keep the names safe
+# to write into SQL and object paths.
+_PROJECT = r"^([a-z][a-z0-9-]{4,28}[a-z0-9])?$"
+_DATASET = r"^[A-Za-z0-9_]{1,1024}$"
+_BUCKET = r"^([a-z0-9][a-z0-9._-]{1,220}[a-z0-9])?$"
 
 
 class GoogleAdsSettings(BaseModel):
@@ -50,6 +57,20 @@ class NbuSettings(BaseModel):
     base_url: str = "https://bank.gov.ua"
 
 
+class BigQuerySettings(BaseModel):
+    project: str = Field(default="", pattern=_PROJECT)
+    # The US multi-region, so loads from a free-tier bucket in a US region work.
+    location: str = "US"
+    landing_dataset: str = Field(default="adspend_landing", pattern=_DATASET)
+    # Where dbt builds the models; read by transform/profiles.yml.
+    analytics_dataset: str = Field(default="adspend_analytics", pattern=_DATASET)
+
+
+class GcsSettings(BaseModel):
+    bucket: str = Field(default="", pattern=_BUCKET)
+    prefix: str = Field(default="raw", pattern=r"^[A-Za-z0-9._/-]+$")
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="ADSPEND_", env_nested_delimiter="__", env_file=".env", extra="ignore"
@@ -66,6 +87,10 @@ class Settings(BaseSettings):
     meta: MetaSettings = Field(default_factory=MetaSettings)
     tiktok: TikTokSettings = Field(default_factory=TikTokSettings)
     nbu: NbuSettings = Field(default_factory=NbuSettings)
+    warehouse: Literal["duckdb", "bigquery"] = "duckdb"
+    archive: Literal["local", "gcs"] = "local"
+    bigquery: BigQuerySettings = Field(default_factory=BigQuerySettings)
+    gcs: GcsSettings = Field(default_factory=GcsSettings)
 
     def google_ads_config(self) -> GoogleAdsConfig:
         google = self.google_ads
@@ -79,6 +104,8 @@ class Settings(BaseSettings):
                 refresh_token=_SYNTHETIC_CREDENTIAL,
             )
         _require(
+            "live mode",
+            _ACCOUNTS_DOC,
             ADSPEND_GOOGLE_ADS__CLIENT_ID=google.client_id,
             ADSPEND_GOOGLE_ADS__CLIENT_SECRET=google.client_secret.get_secret_value(),
             ADSPEND_GOOGLE_ADS__REFRESH_TOKEN=google.refresh_token.get_secret_value(),
@@ -98,18 +125,32 @@ class Settings(BaseSettings):
         if self.mode == "synthetic":
             return MetaConfig(self.fake_ads_url, self.meta.api_version, _SYNTHETIC_CREDENTIAL)
         token = self.meta.access_token.get_secret_value()
-        _require(ADSPEND_META__ACCESS_TOKEN=token)
+        _require("live mode", _ACCOUNTS_DOC, ADSPEND_META__ACCESS_TOKEN=token)
         return MetaConfig(self.meta.base_url, self.meta.api_version, token)
 
     def tiktok_config(self) -> TikTokConfig:
         if self.mode == "synthetic":
             return TikTokConfig(self.fake_ads_url, _SYNTHETIC_CREDENTIAL)
         token = self.tiktok.access_token.get_secret_value()
-        _require(ADSPEND_TIKTOK__ACCESS_TOKEN=token)
+        _require("live mode", _ACCOUNTS_DOC, ADSPEND_TIKTOK__ACCESS_TOKEN=token)
         return TikTokConfig(self.tiktok.base_url, token)
 
     def nbu_config(self) -> NbuConfig:
         return NbuConfig(self.fake_ads_url if self.mode == "synthetic" else self.nbu.base_url)
+
+    def bigquery_project(self) -> str:
+        _require(
+            "The BigQuery warehouse",
+            _GOOGLE_CLOUD_DOC,
+            ADSPEND_BIGQUERY__PROJECT=self.bigquery.project,
+        )
+        return self.bigquery.project
+
+    def gcs_bucket(self) -> str:
+        _require(
+            "The Cloud Storage archive", _GOOGLE_CLOUD_DOC, ADSPEND_GCS__BUCKET=self.gcs.bucket
+        )
+        return self.gcs.bucket
 
 
 def load_settings() -> Settings:
@@ -124,9 +165,9 @@ def load_settings() -> Settings:
         raise ConfigError(f"invalid settings: {problems}") from e
 
 
-def _require(**values: str) -> None:
+def _require(purpose: str, doc: str, **values: str) -> None:
     missing = [name for name, value in values.items() if not value]
     if missing:
         raise ConfigError(
-            f"live mode needs {', '.join(missing)} in .env or the environment; see {_SETUP_DOC}"
+            f"{purpose} needs {', '.join(missing)} in .env or the environment; see {doc}"
         )

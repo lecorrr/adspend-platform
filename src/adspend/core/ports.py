@@ -4,7 +4,16 @@ from collections.abc import Sequence
 from typing import Protocol
 
 from adspend.core.dates import DateWindow
-from adspend.core.models import AccountInfo, AdAccount, CampaignDay, Fetch, FxRate, RawPage, Run
+from adspend.core.models import (
+    AccountInfo,
+    AdAccount,
+    CampaignDay,
+    Fetch,
+    FxRate,
+    LandedTotal,
+    RawPage,
+    Run,
+)
 from adspend.core.platforms import Platform
 
 
@@ -39,3 +48,7 @@ class LandingSink(Protocol):
     ) -> int: ...
 
     def replace_fx(self, run: Run, window: DateWindow, rates: Sequence[FxRate]) -> int: ...
+
+    def totals(self) -> list[LandedTotal]: ...
+
+    def close(self) -> None: ...

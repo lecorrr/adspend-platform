@@ -8,8 +8,7 @@ import json
 import threading
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from types import TracebackType
 from typing import Self
@@ -17,7 +16,7 @@ from typing import Self
 import duckdb
 
 from adspend.core.dates import DateWindow
-from adspend.core.models import AdAccount, CampaignDay, FxRate, Run
+from adspend.core.models import AdAccount, CampaignDay, FxRate, LandedTotal, Run
 
 _MIGRATIONS = (
     (
@@ -64,17 +63,6 @@ _INSERT_FX = """
     INSERT INTO landing_fx_rate (day, currency, uah_per_unit, run_id, loaded_at)
     VALUES (?, ?, ?, ?, ?)
 """
-
-
-@dataclass(frozen=True, slots=True)
-class LandedTotal:
-    platform: str
-    account_id: str
-    currency: str
-    rows: int
-    first_day: date
-    last_day: date
-    spend_micros: int
 
 
 class DuckDBLanding:

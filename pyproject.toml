@@ -19,14 +19,18 @@ fakeads = [
     "fastapi>=0.165,<0.166",
     "uvicorn>=0.38,<1",
 ]
-
+# The landing tables in BigQuery and the raw archive in Cloud Storage.
+gcp = [
+    "google-cloud-bigquery>=3.47,<4",
+    "google-cloud-storage>=3.17,<4",
+]
 [project.scripts]
 adspend = "adspend.cli:main"
 
 [dependency-groups]
 dev = [
-    # The tests run the fake platforms in process.
-    "adspend-platform[fakeads]",
+    # The tests run the fake platforms in process; every adapter is developed here.
+    "adspend-platform[fakeads,gcp]",
     "coverage[toml]>=7.17.4,<8",
     "hypothesis>=6.170,<7",
     "import-linter>=2.5,<3",
@@ -65,6 +69,8 @@ max-args = 8
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "S105", "S106", "S107", "S311", "PLR0913"]
+# The live checks query the throwaway datasets they create by name.
+"tests/live/**" = ["S101", "S105", "S106", "S107", "S311", "PLR0913", "S608"]
 "src/adspend/cli.py" = ["T20"]
 # The synthetic generator draws pseudo-random numbers on purpose; nothing here is security.
 "src/adspend/synthetic/**" = ["S311"]
@@ -77,6 +83,17 @@ plugins = ["pydantic.mypy"]
 files = ["src", "tests"]
 mypy_path = "src"
 explicit_package_bases = true
+# Unannotated upstream: the Google exceptions' constructors and BigQuery's Client.close.
+untyped_calls_exclude = [
+    "google.api_core.exceptions",
+    "google.auth.exceptions",
+    "google.cloud.bigquery.client",
+]
+
+[[tool.mypy.overrides]]
+# google-cloud-storage ships without type information.
+module = ["google.cloud.storage", "google.cloud.storage.*"]
+ignore_missing_imports = true
 
 [tool.pydantic-mypy]
 init_forbid_extra = true

@@ -160,3 +160,17 @@ def test_stored_rows_keep_every_field(landing: DuckDBLanding, tmp_path: Path) ->
     assert json.loads(stored[8]) == {"clicks_all": 30, "actions": {"lead": "2"}}
     assert stored[9] == RUN.id
     assert stored[10] > datetime(2026, 1, 1, tzinfo=UTC).timestamp()
+
+
+def test_a_failed_disk_write_leaves_no_partial_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def disk_full(self: Path, data: bytes) -> int:
+        self.touch()
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(Path, "write_bytes", disk_full)
+
+    with pytest.raises(OSError, match="No space left"):
+        LocalRawArchive(tmp_path).write(RUN, "x", WEEK, [_page({"data": []})])
+    assert [p for p in tmp_path.rglob("*") if p.is_file()] == []

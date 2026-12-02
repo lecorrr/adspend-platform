@@ -13,6 +13,7 @@ from adspend.core.models import Client
 from adspend.fakeads import Failures, create_app
 from adspend.settings import Settings
 from adspend.synthetic import SyntheticAds
+from tests.google_fakes import FakeBigQuery, FakeStorage
 from tests.support import SYNTHETIC_ACCOUNTS, json_response
 
 Main = Callable[..., tuple[int, str, str]]
@@ -227,3 +228,82 @@ def test_totals_before_any_ingest_say_what_to_do(run: Main) -> None:
 
     assert code == 2
     assert "run `adspend ingest` first" in err
+
+
+def _google_cloud(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ADSPEND_WAREHOUSE", "bigquery")
+    monkeypatch.setenv("ADSPEND_ARCHIVE", "gcs")
+    monkeypatch.setenv("ADSPEND_BIGQUERY__PROJECT", "adspend-demo")
+    monkeypatch.setenv("ADSPEND_GCS__BUCKET", "adspend-raw")
+
+
+def test_ingest_into_bigquery_and_cloud_storage(run: Main, monkeypatch: pytest.MonkeyPatch) -> None:
+    warehouse, storage = FakeBigQuery(), FakeStorage()
+    _google_cloud(monkeypatch)
+    monkeypatch.setattr("google.cloud.bigquery.Client", lambda **_: warehouse)
+    monkeypatch.setattr("google.cloud.storage.Client", lambda **_: storage)
+
+    code, out, _ = run("ingest", "--days", "2")
+
+    assert code == 0
+    assert "8 of 8 accounts loaded into BigQuery adspend-demo.adspend_landing" in out
+    assert len(warehouse.merges()) == 8
+    assert len(storage.buckets["adspend-raw"].objects) == 8
+    assert all(name.startswith("raw/") for name in storage.buckets["adspend-raw"].objects)
+    assert warehouse.closed
+
+
+def test_totals_from_bigquery(run: Main, monkeypatch: pytest.MonkeyPatch) -> None:
+    total = {
+        "platform": "tiktok",
+        "account_id": "7301",
+        "currency": "USD",
+        "row_count": 270,
+        "first_day": date(2026, 9, 4),
+        "last_day": date(2026, 12, 2),
+        "spend_micros": 12_622_950_000,
+    }
+    _google_cloud(monkeypatch)
+    monkeypatch.setattr("google.cloud.bigquery.Client", lambda **_: FakeBigQuery(totals=[total]))
+
+    code, out, _ = run("totals")
+
+    assert code == 0
+    assert out.split() == [
+        "tiktok:7301",
+        "USD",
+        "270",
+        "rows",
+        "2026-09-04..2026-12-02",
+        "spend",
+        "12,622.95",
+    ]
+
+
+def test_missing_google_credentials_say_how_to_sign_in(
+    run: Main, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from google.auth.exceptions import DefaultCredentialsError
+
+    def no_credentials(**_: object) -> FakeBigQuery:
+        raise DefaultCredentialsError("Your default credentials were not found.")
+
+    _google_cloud(monkeypatch)
+    monkeypatch.setattr("google.cloud.bigquery.Client", no_credentials)
+
+    code, _, err = run("totals")
+
+    assert code == 2
+    assert "gcloud auth application-default login" in err
+
+
+def test_the_demo_lands_the_same_numbers_on_every_machine(run: Main) -> None:
+    code, out, _ = run("demo", "--as-of", "2026-12-02", "--days", "90")
+
+    assert code == 0
+    assert "8 of 8 accounts loaded" in out
+    assert "exchange rates 2026-09-04..2026-12-02: 270 rows" in out
+    totals = {line.split()[0]: line.split()[-1] for line in run("totals")[1].splitlines()}
+    assert len(totals) == 8
+    # The synthetic data is a function of the seed and the dates; a change here is deliberate.
+    assert totals["google_ads:5551230001"] == "900,712.68"

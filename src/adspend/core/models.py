@@ -153,6 +153,19 @@ class FxRate:
 
 
 @dataclass(frozen=True, slots=True)
+class LandedTotal:
+    """What the landing tables hold for one account, for summaries and checks."""
+
+    platform: str
+    account_id: str
+    currency: str
+    rows: int
+    first_day: date
+    last_day: date
+    spend_micros: int
+
+
+@dataclass(frozen=True, slots=True)
 class Run:
     id: str
     started_at: datetime

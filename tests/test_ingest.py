@@ -14,7 +14,7 @@ from adspend.connectors.nbu import NbuConfig, NbuRates
 from adspend.connectors.tiktok import TikTokConfig, TikTokSource
 from adspend.core.accounts import all_accounts
 from adspend.core.dates import DateWindow, trailing_window
-from adspend.core.errors import AuthError, ConfigError
+from adspend.core.errors import AuthError, ConfigError, StorageError
 from adspend.core.models import (
     AccountInfo,
     AdAccount,
@@ -22,6 +22,7 @@ from adspend.core.models import (
     Client,
     Fetch,
     FxRate,
+    LandedTotal,
     RawPage,
     Run,
 )
@@ -89,6 +90,12 @@ class MemorySink:
     def replace_fx(self, run: Run, window: DateWindow, rates: Sequence[FxRate]) -> int:
         self.rates = list(rates)
         return len(rates)
+
+    def totals(self) -> list[LandedTotal]:
+        return []
+
+    def close(self) -> None:
+        pass
 
 
 def _accounts(*ids: str) -> list[AdAccount]:
@@ -161,6 +168,32 @@ async def test_a_refused_batch_is_archived_but_not_loaded() -> None:
     assert "outside the requested window" in (report.results[0].error or "")
     assert archive.written == [("meta/1", WEEK, 1)]
     assert sink.windows == {}
+
+
+@dataclass
+class RefusingSink(MemorySink):
+    refuse: str = ""
+
+    def replace_window(
+        self, run: Run, account: AdAccount, window: DateWindow, rows: Sequence[CampaignDay]
+    ) -> int:
+        if account.account_id == self.refuse:
+            raise StorageError("BigQuery: replacing meta:2 failed: 503 Service Unavailable")
+        return super().replace_window(run, account, window, rows)
+
+
+async def test_a_warehouse_failure_fails_only_that_account() -> None:
+    accounts = _accounts("1", "2", "3")
+    source = StubSource(rows={a.account_id: [make_day(a)] for a in accounts})
+    sink = RefusingSink(refuse="2")
+
+    report = await ingest_accounts(
+        RUN, accounts, {Platform.META: source}, MemoryArchive(), sink, lambda _: WEEK
+    )
+
+    assert [r.ok for r in report.results] == [True, False, True]
+    assert "503 Service Unavailable" in (report.failed[0].error or "")
+    assert sorted(sink.windows) == ["meta:1", "meta:3"]
 
 
 async def test_a_platform_without_a_connector_stops_the_run_before_any_call() -> None:

@@ -13,6 +13,10 @@ class DataError(AdspendError):
     """Data broke a rule of the landing contract, so nothing was written."""
 
 
+class StorageError(AdspendError):
+    """The warehouse or the archive failed a write or a read; the message names the system."""
+
+
 class ConnectorError(AdspendError):
     """A call to an ad platform or rate source failed.
 
