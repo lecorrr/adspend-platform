@@ -46,6 +46,32 @@ def test_a_new_dataset_is_created_and_migrated_once() -> None:
     assert not any("landing_campaign_day" in s.sql for s in again.statements)
 
 
+@pytest.mark.parametrize("location", ["US", "us"])
+def test_an_existing_dataset_is_used_without_asking_to_create_it(location: str) -> None:
+    fake = FakeBigQuery(existing={"adspend-demo.adspend_landing": location})
+
+    _landing(fake)
+
+    assert fake.datasets == []
+    assert any("landing_campaign_day" in s.sql for s in fake.statements)
+
+
+def test_a_dataset_in_another_location_is_a_configuration_error() -> None:
+    fake = FakeBigQuery(existing={"adspend-demo.adspend_landing": "EU"})
+
+    with pytest.raises(ConfigError, match="is in EU, but ADSPEND_BIGQUERY__LOCATION is US"):
+        _landing(fake)
+    assert fake.statements == []
+
+
+def test_a_dataset_that_cannot_be_read_is_a_storage_error() -> None:
+    fake = FakeBigQuery(failures={"get_dataset": google_errors.Forbidden("Access Denied")})
+
+    with pytest.raises(StorageError, match=r"reading the dataset adspend-demo\.adspend_landing"):
+        _landing(fake)
+    assert fake.datasets == []
+
+
 @pytest.mark.parametrize(("project", "dataset"), [("adspend-demo", "landing`; DROP"), ("x", "ok")])
 def test_names_that_are_not_bigquery_names_are_refused(project: str, dataset: str) -> None:
     with pytest.raises(ConfigError, match="not a BigQuery project and dataset"):

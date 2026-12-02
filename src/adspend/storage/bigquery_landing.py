@@ -175,9 +175,7 @@ class BigQueryLanding:
         self._location = location
         self._now = now
         self._merge_lock = threading.Lock()
-        created = bigquery.Dataset(self._dataset)
-        created.location = location
-        self._call("creating the dataset", lambda: client.create_dataset(created, exists_ok=True))
+        self._ensure_dataset()
         self._migrate()
 
     def replace_window(
@@ -238,6 +236,32 @@ class BigQueryLanding:
 
     def close(self) -> None:
         self._client.close()
+
+    def _ensure_dataset(self) -> None:
+        """Use the dataset when it exists and create it only when it does not.
+
+        The Cloud Run job may write to the datasets Terraform made, but not create datasets in
+        the project, so it must not ask to create one that is already there.
+        """
+        try:
+            # The location is all that is needed; reading the access list needs another right.
+            existing = self._client.get_dataset(
+                self._dataset, dataset_view=bigquery.enums.DatasetView.METADATA
+            )
+        except google_errors.NotFound:
+            created = bigquery.Dataset(self._dataset)
+            created.location = self._location
+            self._call(
+                "creating the dataset", lambda: self._client.create_dataset(created, exists_ok=True)
+            )
+            return
+        except google_errors.GoogleAPIError as e:
+            raise StorageError(f"BigQuery: reading the dataset {self._dataset} failed: {e}") from e
+        if (existing.location or "").casefold() != self._location.casefold():
+            raise ConfigError(
+                f"the dataset {self._dataset} is in {existing.location}, "
+                f"but ADSPEND_BIGQUERY__LOCATION is {self._location}"
+            )
 
     def _migrate(self) -> None:
         table = f"{self._dataset}.schema_migrations"

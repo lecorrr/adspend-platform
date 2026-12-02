@@ -43,14 +43,33 @@ class FakeBigQuery:
     loads: list[tuple[str, list[dict[str, Any]]]] = field(default_factory=list)
     created: dict[str, datetime | None] = field(default_factory=dict)
     deleted: list[str] = field(default_factory=list)
+    # Datasets that exist, with their locations; `datasets` lists the ones created here.
+    existing: dict[str, str] = field(default_factory=dict)
     datasets: list[tuple[str, str | None]] = field(default_factory=list)
     merges_at_once: int = 0
     most_merges_at_once: int = 0
     closed: bool = False
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
+    def get_dataset(
+        self, dataset_ref: str, dataset_view: bigquery.enums.DatasetView | None = None
+    ) -> bigquery.Dataset:
+        # Reading the access list as well needs a right the daily job does not have.
+        if dataset_view is not bigquery.enums.DatasetView.METADATA:
+            raise google_errors.Forbidden(f"Access Denied: Dataset {dataset_ref}: getIamPolicy")
+        error = self._failure(f"get_dataset {dataset_ref}")
+        if error is not None:
+            raise error
+        if dataset_ref not in self.existing:
+            raise google_errors.NotFound(f"Not found: Dataset {dataset_ref}")
+        dataset = bigquery.Dataset(dataset_ref)
+        dataset.location = self.existing[dataset_ref]
+        return dataset
+
     def create_dataset(self, dataset: bigquery.Dataset, exists_ok: bool = False) -> None:
-        self.datasets.append((f"{dataset.project}.{dataset.dataset_id}", dataset.location))
+        dataset_id = f"{dataset.project}.{dataset.dataset_id}"
+        self.datasets.append((dataset_id, dataset.location))
+        self.existing[dataset_id] = dataset.location or "US"
 
     def create_table(self, table: bigquery.Table) -> None:
         table_id = f"{table.project}.{table.dataset_id}.{table.table_id}"
