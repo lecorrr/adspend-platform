@@ -5,5 +5,10 @@
 !LICENSE
 !src/
 !config/accounts.synthetic.toml
+!transform/
+transform/target/
+transform/logs/
+transform/dbt_packages/
+transform/.user.yml
 **/__pycache__
 **/*.py[cod]
