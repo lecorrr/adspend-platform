@@ -99,9 +99,13 @@ jobs:
           terraform_version: "1.17.2"
           terraform_wrapper: false
       - run: terraform -chdir=infra fmt -check -diff -recursive
-      # The provider must match a hash in the committed lock file.
-      - run: terraform -chdir=infra init -backend=false -lockfile=readonly -input=false
+      # init checks the provider's archive against the zh: checksums in the committed lock file,
+      # then records the h1: checksum of the unpacked package, which every later command checks.
+      # With -lockfile=readonly it would not record it, and validate would refuse the provider.
+      - run: terraform -chdir=infra init -backend=false -input=false
       - run: terraform -chdir=infra validate
+      - name: Check that init changed nothing in the lock file but that checksum
+        run: git diff --exit-code -I '"h1:' -- infra/.terraform.lock.hcl
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: "0.13.10"

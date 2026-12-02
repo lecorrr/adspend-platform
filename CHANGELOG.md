@@ -5,6 +5,12 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- CI's `terraform validate` refused the provider: `init` ran with `-lockfile=readonly`, so it
+  could not record the checksum of the unpacked package that later commands check. CI now lets
+  `init` add that checksum and fails if anything else in the lock file changes.
+
 ## [0.3.0] - 2026-12-02
 
 ### Added

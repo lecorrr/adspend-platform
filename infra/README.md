@@ -20,7 +20,8 @@ Conventions:
 
 - `terraform fmt`, `terraform validate` and checkov run in CI. A check that does not apply is
   skipped in the resource with a `checkov:skip` comment that says why.
-- The provider version is pinned in `.terraform.lock.hcl`, which is committed; CI installs with
-  `-lockfile=readonly`.
+- The provider version and its checksums are pinned in `.terraform.lock.hcl`, which is
+  committed. The first `terraform init` on a machine may add that platform's `h1:` checksum;
+  CI fails if `init` changes anything else in the file.
 - No secret value goes through Terraform: secrets are created empty and filled with `gcloud`.
 - The state lives in a versioned bucket made by hand before the first `init`.
