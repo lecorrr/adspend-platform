@@ -5,6 +5,12 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- `uv sync` installs Python 3.13, as the Docker image does. Without a pin, a machine with no
+  Python 3.13 got the newest one (3.15), for which DuckDB has no wheel, and built DuckDB from
+  source for many minutes.
+
 ## [0.1.0] - 2026-12-02
 
 ### Added

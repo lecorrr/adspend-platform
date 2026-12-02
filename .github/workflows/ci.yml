@@ -24,7 +24,8 @@ jobs:
         with:
           version: "0.13.10"
           enable-cache: true
-      - run: uv sync --locked
+      # Wheels only: a package without one fails here at once instead of compiling for minutes.
+      - run: uv sync --locked --no-build
       - run: make check
 
   audit:
