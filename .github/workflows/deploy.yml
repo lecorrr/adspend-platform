@@ -1,0 +1,61 @@
+name: Deploy
+
+# Builds a release's image, points the Cloud Run job at it and runs the job once. Google
+# credentials come from Workload Identity Federation and last an hour; no key is stored anywhere.
+# The job is skipped until the repository variables exist: docs/setup/google-cloud.md.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: vars.GCP_PROJECT_ID != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment:
+      name: google-cloud
+      url: https://console.cloud.google.com/run/jobs/details/${{ vars.GCP_REGION }}/${{ vars.GCP_JOB }}/executions?project=${{ vars.GCP_PROJECT_ID }}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PROJECT: ${{ vars.GCP_PROJECT_ID }}
+      REGION: ${{ vars.GCP_REGION }}
+      JOB: ${{ vars.GCP_JOB }}
+      REGISTRY: ${{ vars.GCP_REGION }}-docker.pkg.dev
+      IMAGE: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${{ vars.GCP_REPOSITORY }}/adspend:${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Accepted only for this repository's release tags; see infra/deploy.tf.
+      - id: auth
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+          token_format: access_token
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+        with:
+          version: "570.0.0"
+      - name: Build the image with the Google Cloud adapters and dbt for BigQuery
+        run: docker build --pull --build-arg EXTRAS="fakeads gcp transform-bigquery" --tag "$IMAGE" .
+      - name: Push it and note its digest
+        env:
+          ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+        run: |
+          printf '%s' "$ACCESS_TOKEN" | docker login --username oauth2accesstoken --password-stdin "https://$REGISTRY"
+          docker push "$IMAGE"
+          echo "DIGEST=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE")" >> "$GITHUB_ENV"
+      # By digest, so the job runs exactly the image built here; --wait runs it once and fails
+      # this step if the run fails.
+      - name: Point the job at the image and run it once
+        run: gcloud run jobs update "$JOB" --image "$DIGEST" --project "$PROJECT" --region "$REGION" --wait

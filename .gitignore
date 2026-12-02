@@ -22,3 +22,9 @@ transform/target/
 transform/logs/
 transform/dbt_packages/
 transform/.user.yml
+
+infra/.terraform/
+infra/terraform.tfvars
+*.tfstate
+*.tfstate.*
+*.tfplan

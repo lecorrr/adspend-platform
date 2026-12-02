@@ -1,0 +1,14 @@
+# Copy to infra/terraform.tfvars, which git ignores, and fill in; docs/setup/google-cloud.md
+# walks through each value.
+
+project_id      = "adspend-demo-123456"
+billing_account = "012345-6789AB-CDEF01"
+# A whole amount in the billing account's currency.
+budget_amount = 5
+
+# The repository's numeric ids, appended by:
+#   gh api repos/lecorrr/adspend-platform --jq '"github_repository_id = \"\(.id)\"", "github_owner_id      = \"\(.owner.id)\""' >> infra/terraform.tfvars
+
+# Optional:
+# mode        = "live"            # after the secrets have values; see Live mode in the guide
+# alert_email = "you@example.com" # about $0.10 a month in Cloud Monitoring
