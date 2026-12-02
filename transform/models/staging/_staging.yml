@@ -1,0 +1,33 @@
+version: 2
+
+models:
+  - name: stg_campaign_days
+    description: >
+      The landed campaign days with the month they belong to and money in currency units,
+      exactly: integer micros times a decimal, never a float.
+    columns:
+      - name: client_id
+        data_tests: [not_null]
+      - name: day
+        description: The account's own calendar day, as the platform reports it.
+        data_tests: [not_null]
+      - name: month
+        description: The first day of the day's month.
+        data_tests: [not_null, month_start]
+      - name: spend
+        description: Spend in the account's currency.
+        data_tests: [not_null, non_negative]
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: ["platform", "account_id", "campaign_id", "day"]
+
+  - name: stg_fx_rates
+    description: The NBU's official rate per day and currency, in hryvnias per unit.
+    columns:
+      - name: uah_per_unit
+        data_tests: [not_null]
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: ["day", "currency"]

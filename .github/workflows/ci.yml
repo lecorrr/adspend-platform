@@ -24,9 +24,48 @@ jobs:
         with:
           version: "0.13.10"
           enable-cache: true
-      # Wheels only: a package without one fails here at once instead of compiling for minutes.
-      - run: uv sync --locked --no-build
+      # A package that has to be compiled from source would stall here; fail fast instead.
+      - run: uv sync --locked
+        timeout-minutes: 5
       - run: make check
+
+  transform:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.10"
+          enable-cache: true
+      - run: uv sync --locked
+        timeout-minutes: 5
+      - name: Land synthetic data as of 20 November 2026
+        run: uv run adspend demo --as-of 2026-11-20 --days 112
+      - name: Build and test the models on DuckDB
+        run: make transform AS_OF=2026-11-20
+      - run: uv sync --locked --extra transform-bigquery
+        timeout-minutes: 5
+      - name: Compile the models for BigQuery
+        # A token that is never used: compiling these models sends no query.
+        run: |
+          cat > "$RUNNER_TEMP/profiles.yml" <<'PROFILE'
+          adspend:
+            target: bigquery
+            outputs:
+              bigquery:
+                type: bigquery
+                method: oauth-secrets
+                token: compile-only
+                project: adspend-ci
+                dataset: adspend_analytics
+                location: US
+          PROFILE
+          ADSPEND_WAREHOUSE=bigquery uv run dbt compile --project-dir transform \
+            --profiles-dir "$RUNNER_TEMP" --no-populate-cache --select "resource_type:model" \
+            --vars '{as_of: "2026-11-20"}'
 
   audit:
     runs-on: ubuntu-24.04

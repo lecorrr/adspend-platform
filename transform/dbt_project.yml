@@ -1,0 +1,34 @@
+name: adspend
+version: "0.2.0"
+config-version: 2
+profile: adspend
+
+model-paths: ["models"]
+seed-paths: ["seeds"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+clean-targets: ["target", "logs"]
+
+flags:
+  send_anonymous_usage_stats: false
+
+vars:
+  # The day the reports are as of, YYYY-MM-DD; today when unset. Pacing uses the days before it.
+  as_of: null
+
+models:
+  adspend:
+    staging:
+      +materialized: view
+    intermediate:
+      +materialized: view
+    marts:
+      +materialized: table
+
+seeds:
+  adspend:
+    budgets:
+      +column_types:
+        client_id: string
+        month: date
+        budget_uah: numeric

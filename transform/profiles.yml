@@ -1,0 +1,25 @@
+# The target follows ADSPEND_WAREHOUSE, so ingest and dbt always work on the same warehouse.
+# No secrets here: BigQuery uses Application Default Credentials.
+adspend:
+  target: "{{ env_var('ADSPEND_WAREHOUSE', 'duckdb') }}"
+  outputs:
+    duckdb:
+      type: duckdb
+      path: "{{ env_var('ADSPEND_DATA_DIR', 'data') }}/analytics.duckdb"
+      attach:
+        - path: "{{ env_var('ADSPEND_DATA_DIR', 'data') }}/landing.duckdb"
+          alias: landing
+          read_only: true
+      schema: analytics
+      threads: 4
+    bigquery:
+      type: bigquery
+      method: oauth
+      project: "{{ env_var('ADSPEND_BIGQUERY__PROJECT', 'set-ADSPEND_BIGQUERY__PROJECT') }}"
+      dataset: "{{ env_var('ADSPEND_BIGQUERY__ANALYTICS_DATASET', 'adspend_analytics') }}"
+      location: "{{ env_var('ADSPEND_BIGQUERY__LOCATION', 'US') }}"
+      threads: 4
+      priority: interactive
+      job_execution_timeout_seconds: 300
+      # A guard for the free tier: no single query may scan more than 1 GB.
+      maximum_bytes_billed: 1000000000

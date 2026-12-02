@@ -1,0 +1,39 @@
+version: 2
+
+sources:
+  - name: landing
+    description: >
+      Campaign results and exchange rates as `adspend ingest` and `adspend fx` land them: one
+      row per campaign and account-local day, money in integer micros of the account's currency.
+    # The attached landing.duckdb locally; the landing dataset on BigQuery.
+    database: "{{ 'landing' if target.type == 'duckdb' else target.project }}"
+    schema: "{{ 'main' if target.type == 'duckdb' else env_var('ADSPEND_BIGQUERY__LANDING_DATASET', 'adspend_landing') }}"
+    config:
+      loaded_at_field: loaded_at
+      freshness:
+        warn_after: {count: 26, period: hour}
+        error_after: {count: 50, period: hour}
+    tables:
+      - name: landing_campaign_day
+        description: One campaign on one day, replaced by window on every ingest.
+        columns:
+          - name: platform
+            data_tests:
+              - not_null
+              - accepted_values:
+                  arguments:
+                    values: ["google_ads", "meta", "tiktok"]
+          - name: day
+            data_tests: [not_null]
+          - name: spend_micros
+            data_tests: [not_null, non_negative]
+        data_tests:
+          - unique_combination:
+              arguments:
+                columns: ["platform", "account_id", "campaign_id", "day"]
+      - name: landing_fx_rate
+        description: The NBU rate per day and currency, in hryvnias per unit; UAH is 1.
+        data_tests:
+          - unique_combination:
+              arguments:
+                columns: ["day", "currency"]

@@ -1,9 +1,15 @@
 .DEFAULT_GOAL := help
-.PHONY: help install format check test live fake-ads ingest fx accounts totals demo up down
+.PHONY: help install format check test live fake-ads ingest fx accounts totals demo transform up down
 
 # A global PYTHONPATH, such as the one a sourced ROS 2 setup sets, would put its
 # packages and pytest plugins ahead of the virtual environment's.
 unexport PYTHONPATH
+
+# dbt reads its settings from the environment, so .env is passed on when there is one.
+ENV_FILE := $(if $(wildcard .env),--env-file .env)
+DBT := uv run $(ENV_FILE) dbt
+DBT_PROJECT := --project-dir transform --profiles-dir transform
+AS_OF_VAR := $(if $(AS_OF),--vars '{as_of: "$(AS_OF)"}')
 
 help:
 	@echo "install    install dependencies from uv.lock, the fake platforms included"
@@ -16,7 +22,8 @@ help:
 	@echo "fx         fetch the last 7 days of NBU exchange rates"
 	@echo "accounts   check each account against its platform"
 	@echo "totals     rows, days and spend per account in the landing tables"
-	@echo "demo       ingest 90 days and their exchange rates from a running fake server"
+	@echo "demo       land 120 days of synthetic data in process, build the models, show pacing"
+	@echo "transform  build and test the dbt models on ADSPEND_WAREHOUSE (AS_OF=YYYY-MM-DD optional)"
 	@echo "up, down   the same in Docker: the fake platforms and a data volume"
 
 install:
@@ -56,9 +63,14 @@ totals:
 	uv run adspend totals
 
 demo:
-	uv run adspend ingest --days 90
-	uv run adspend fx --days 90
+	uv run adspend demo --days 120
 	uv run adspend totals
+	$(MAKE) transform
+	$(DBT) show $(DBT_PROJECT) --inline "select client_id, budget_uah, spend_to_date_uah, \
+		pacing, projected_spend_uah, status from {{ ref('client_pacing') }} order by client_id"
+
+transform:
+	$(DBT) build $(DBT_PROJECT) $(AS_OF_VAR)
 
 up:
 	docker compose up --build --detach --wait fake-ads

@@ -24,13 +24,25 @@ gcp = [
     "google-cloud-bigquery>=3.47,<4",
     "google-cloud-storage>=3.17,<4",
 ]
+# The dbt models on the local DuckDB file.
+transform = [
+    "dbt-core>=1.12.7,<1.13",
+    "dbt-duckdb>=1.11.1,<1.12",
+]
+# The dbt models on BigQuery. Installed only where they run there: dbt-bigquery brings the
+# Vertex AI, pandas and Arrow clients, about 90 more packages.
+transform-bigquery = [
+    "dbt-core>=1.12.7,<1.13",
+    "dbt-bigquery>=1.12.4,<1.13",
+]
+
 [project.scripts]
 adspend = "adspend.cli:main"
 
 [dependency-groups]
 dev = [
-    # The tests run the fake platforms in process; every adapter is developed here.
-    "adspend-platform[fakeads,gcp]",
+    # The tests run the fake platforms in process; every adapter and the models are developed here.
+    "adspend-platform[fakeads,gcp,transform]",
     "coverage[toml]>=7.17.4,<8",
     "hypothesis>=6.170,<7",
     "import-linter>=2.5,<3",

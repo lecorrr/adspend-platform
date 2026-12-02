@@ -1,0 +1,121 @@
+version: 2
+
+models:
+  - name: fct_campaign_days
+    description: >
+      One campaign on one day in the account's currency and in hryvnias. Additive measures
+      only and unrounded; ratios and rounding belong where sums are reported.
+    columns:
+      - name: client_id
+        data_tests: [not_null]
+      - name: spend_uah
+        description: Spend at the NBU rate of the day. Null would mean a day without a rate.
+        data_tests:
+          - not_null:
+              config:
+                error_if: ">0"
+                description: Every currency and day with spend has an NBU rate.
+          - non_negative
+      - name: conversion_value_uah
+        data_tests: [not_null, non_negative]
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: ["platform", "account_id", "campaign_id", "day"]
+
+  - name: client_platform_months
+    description: Each client's month on each platform, with the reporting metrics in UAH.
+    columns:
+      - name: spend_uah
+        data_tests: [not_null, non_negative]
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: ["client_id", "platform", "month"]
+
+  - name: client_months
+    description: Each client's month across platforms, with the reporting metrics in UAH.
+    columns:
+      - name: month
+        data_tests: [month_start]
+      - name: spend_uah
+        data_tests: [not_null, non_negative]
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: ["client_id", "month"]
+
+  - name: client_pacing
+    description: >
+      Each client's spend this month against its budget, through the last complete day
+      before `as_of`. Pacing is spend divided by the budget's share for the days elapsed;
+      within 10 % either way is on track. The projection extends the daily average to the
+      whole month.
+    columns:
+      - name: client_id
+        data_tests: [not_null, unique]
+      - name: status
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["under", "on_track", "over", "no_budget"]
+
+unit_tests:
+  - name: metrics_are_ratios_of_sums
+    description: Ratios over a month divide the month's sums; an average of daily ratios would differ.
+    model: client_months
+    given:
+      - input: ref('fct_campaign_days')
+        rows:
+          - {client_id: acme, platform: meta, campaign_id: "1", month: 2026-11-01, impressions: 100, clicks: 10, conversions: 1.5, spend_uah: 10.004, conversion_value_uah: 100}
+          - {client_id: acme, platform: google_ads, campaign_id: "2", month: 2026-11-01, impressions: 900, clicks: 10, conversions: 0.5, spend_uah: 30.004, conversion_value_uah: 20}
+    expect:
+      rows:
+        # 40.008 rounds to 40.01; rounding each day first would give 40.00.
+        - {client_id: acme, month: 2026-11-01, platforms: 2, campaigns: 2, impressions: 1000, clicks: 20, conversions: 2.0, spend_uah: 40.01, conversion_value_uah: 120, ctr: 0.02, cpc_uah: 2.00, cost_per_conversion_uah: 20.00, roas: 3.00}
+
+  - name: pacing_compares_complete_days_with_the_budgets_share
+    description: >
+      As of 11 November, ten complete days of a thirty-day month have passed: a third of the
+      budget is expected. Spend on 31 October or on the as-of day itself does not count.
+    model: client_pacing
+    overrides:
+      vars:
+        as_of: "2026-11-11"
+    given:
+      - input: ref('fct_campaign_days')
+        rows:
+          - {client_id: steady, day: 2026-11-01, spend_uah: 4000}
+          - {client_id: steady, day: 2026-11-10, spend_uah: 6000}
+          - {client_id: steady, day: 2026-10-31, spend_uah: 99999}
+          - {client_id: steady, day: 2026-11-11, spend_uah: 99999}
+          - {client_id: hot, day: 2026-11-05, spend_uah: 15000}
+          - {client_id: unbudgeted, day: 2026-11-05, spend_uah: 700}
+      - input: ref('budgets')
+        rows:
+          - {client_id: steady, month: 2026-11-01, budget_uah: 30000}
+          - {client_id: steady, month: 2026-12-01, budget_uah: 1}
+          - {client_id: hot, month: 2026-11-01, budget_uah: 30000}
+          - {client_id: idle, month: 2026-11-01, budget_uah: 30000}
+    expect:
+      rows:
+        - {client_id: steady, through_day: 2026-11-10, days_elapsed: 10, days_in_month: 30, spend_to_date_uah: 10000, expected_to_date_uah: 10000, pacing: 1.000, projected_spend_uah: 30000, status: on_track}
+        - {client_id: hot, through_day: 2026-11-10, days_elapsed: 10, days_in_month: 30, spend_to_date_uah: 15000, expected_to_date_uah: 10000, pacing: 1.500, projected_spend_uah: 45000, status: over}
+        - {client_id: idle, through_day: 2026-11-10, days_elapsed: 10, days_in_month: 30, spend_to_date_uah: 0, expected_to_date_uah: 10000, pacing: 0.000, projected_spend_uah: 0, status: under}
+        - {client_id: unbudgeted, through_day: 2026-11-10, days_elapsed: 10, days_in_month: 30, spend_to_date_uah: 700, expected_to_date_uah: null, pacing: null, projected_spend_uah: 2100, status: no_budget}
+
+  - name: on_the_first_pacing_reports_how_the_last_month_ended
+    model: client_pacing
+    overrides:
+      vars:
+        as_of: "2026-12-01"
+    given:
+      - input: ref('fct_campaign_days')
+        rows:
+          - {client_id: steady, day: 2026-11-30, spend_uah: 31000}
+      - input: ref('budgets')
+        rows:
+          - {client_id: steady, month: 2026-11-01, budget_uah: 30000}
+    expect:
+      rows:
+        - {client_id: steady, month: 2026-11-01, through_day: 2026-11-30, days_elapsed: 30, days_in_month: 30, pacing: 1.033, projected_spend_uah: 31000, status: on_track}

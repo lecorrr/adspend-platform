@@ -1,0 +1,31 @@
+version: 2
+
+models:
+  - name: int_campaign_days_in_uah
+    description: Every campaign day with the NBU rate of its day and currency, and money in UAH.
+
+unit_tests:
+  - name: money_converts_at_the_rate_of_its_own_day_and_currency
+    description: >
+      A rate applies to its currency and day only; a day without a rate keeps its row with no
+      amount in hryvnias, so the not_null test on the fact table reports the gap.
+    model: int_campaign_days_in_uah
+    given:
+      - input: ref('stg_campaign_days')
+        rows:
+          - {campaign_id: "usd", day: 2026-11-02, currency: USD, spend: 12.345678, conversion_value: 100}
+          - {campaign_id: "uah", day: 2026-11-02, currency: UAH, spend: 500, conversion_value: 0}
+          - {campaign_id: "eur", day: 2026-11-02, currency: EUR, spend: 10, conversion_value: 0}
+          - {campaign_id: "late", day: 2026-11-03, currency: USD, spend: 1, conversion_value: 0}
+      - input: ref('stg_fx_rates')
+        rows:
+          - {day: 2026-11-02, currency: USD, uah_per_unit: 41.5}
+          - {day: 2026-11-02, currency: UAH, uah_per_unit: 1}
+          - {day: 2026-11-03, currency: USD, uah_per_unit: 42.0}
+          - {day: 2026-11-03, currency: EUR, uah_per_unit: 48.0}
+    expect:
+      rows:
+        - {campaign_id: "usd", uah_per_unit: 41.5, spend_uah: 512.345637, conversion_value_uah: 4150}
+        - {campaign_id: "uah", uah_per_unit: 1, spend_uah: 500, conversion_value_uah: 0}
+        - {campaign_id: "eur", uah_per_unit: null, spend_uah: null, conversion_value_uah: null}
+        - {campaign_id: "late", uah_per_unit: 42.0, spend_uah: 42, conversion_value_uah: 0}
