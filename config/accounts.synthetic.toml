@@ -1,0 +1,73 @@
+# Clients and ad accounts served by the fake platforms (`adspend fake-ads`).
+# The ids only have to look real; the synthetic data is generated from them.
+
+[[clients]]
+id = "kvitka"
+name = "Kvitka Flowers"
+
+[[clients.accounts]]
+platform = "google_ads"
+account_id = "555-123-0001"
+name = "Kvitka | Google Ads"
+currency = "UAH"
+timezone = "Europe/Kyiv"
+
+[[clients.accounts]]
+platform = "meta"
+account_id = "act_1023456789012341"
+name = "Kvitka | Meta"
+currency = "UAH"
+timezone = "Europe/Kyiv"
+
+[[clients]]
+id = "nordic-gear"
+name = "Nordic Gear"
+
+[[clients.accounts]]
+platform = "google_ads"
+account_id = "555-123-0002"
+name = "Nordic Gear | Google Ads"
+currency = "EUR"
+timezone = "Europe/Warsaw"
+
+[[clients.accounts]]
+platform = "meta"
+account_id = "1023456789012342"
+name = "Nordic Gear | Meta"
+currency = "EUR"
+timezone = "Europe/Warsaw"
+
+[[clients.accounts]]
+platform = "tiktok"
+account_id = "7301234567890123452"
+name = "Nordic Gear | TikTok"
+currency = "EUR"
+timezone = "Europe/Warsaw"
+# Optimized for an on-site event without a value.
+conversions = { count = ["conversion"], value = [] }
+
+[[clients]]
+id = "demo-store"
+name = "Demo Store (US)"
+
+[[clients.accounts]]
+platform = "google_ads"
+account_id = "555-123-0003"
+name = "Demo Store | Google Ads"
+currency = "USD"
+timezone = "America/Los_Angeles"
+lookback_days = 14
+
+[[clients.accounts]]
+platform = "meta"
+account_id = "1023456789012343"
+name = "Demo Store | Meta"
+currency = "USD"
+timezone = "America/Los_Angeles"
+
+[[clients.accounts]]
+platform = "tiktok"
+account_id = "7301234567890123453"
+name = "Demo Store | TikTok"
+currency = "USD"
+timezone = "America/New_York"

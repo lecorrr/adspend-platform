@@ -1,0 +1,30 @@
+# Your sandbox accounts, for live mode. Copy to config/accounts.toml (git-ignored), fill in the
+# ids from docs/setup/accounts.md and set ADSPEND_ACCOUNTS_FILE=config/accounts.toml in .env.
+# Sandbox accounts never deliver ads, so their reports come back with zero metrics.
+
+[[clients]]
+id = "sandbox"
+name = "Sandbox accounts"
+
+[[clients.accounts]]
+platform = "google_ads"
+# The test client account, not the test manager; the manager goes to
+# ADSPEND_GOOGLE_ADS__LOGIN_CUSTOMER_ID.
+account_id = "000-000-0000"
+name = "Google Ads test account"
+currency = "UAH"
+timezone = "Europe/Kyiv"
+
+[[clients.accounts]]
+platform = "meta"
+account_id = "act_000000000000000"
+name = "Meta sandbox ad account"
+currency = "USD"
+timezone = "Europe/Kyiv"
+
+[[clients.accounts]]
+platform = "tiktok"
+account_id = "0000000000000000000"
+name = "TikTok sandbox advertiser"
+currency = "USD"
+timezone = "Europe/Kyiv"

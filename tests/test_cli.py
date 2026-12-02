@@ -1,0 +1,229 @@
+from collections.abc import Callable
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+import duckdb
+import httpx
+import pytest
+
+from adspend import cli
+from adspend.connectors.google_oauth import AuthorizationRequest
+from adspend.core.models import Client
+from adspend.fakeads import Failures, create_app
+from adspend.settings import Settings
+from adspend.synthetic import SyntheticAds
+from tests.support import SYNTHETIC_ACCOUNTS, json_response
+
+Main = Callable[..., tuple[int, str, str]]
+
+
+@pytest.fixture
+def run(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    clients: tuple[Client, ...],
+    failures: Failures,
+    tmp_path: Path,
+) -> Main:
+    """`adspend` with the fake platforms in process and data under the test's directory."""
+    app = create_app(SyntheticAds(clients, seed=42), failures=failures)
+
+    def client(settings: Settings) -> httpx.AsyncClient:
+        return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), timeout=10)
+
+    monkeypatch.setattr(cli, "_http_client", client)
+    monkeypatch.setenv("ADSPEND_DATA_DIR", str(tmp_path / "data"))
+
+    def main(*args: str) -> tuple[int, str, str]:
+        code = cli.main(["--accounts", str(SYNTHETIC_ACCOUNTS), *args])
+        out, err = capsys.readouterr()
+        return code, out, err
+
+    return main
+
+
+def _landed(tmp_path: Path, sql: str) -> list[tuple[Any, ...]]:
+    with duckdb.connect(str(tmp_path / "data" / "landing.duckdb"), read_only=True) as db:
+        return db.execute(sql).fetchall()
+
+
+def test_accounts_checks_each_account_against_its_platform(run: Main) -> None:
+    code, out, _ = run("accounts")
+
+    assert code == 0
+    assert out.count("ok   ") == 8
+    assert "meta:1023456789012341" in out
+
+
+def test_ingest_loads_the_chosen_platform_and_client(run: Main, tmp_path: Path) -> None:
+    code, out, _ = run("ingest", "--platform", "meta", "--client", "kvitka", "--days", "3")
+
+    assert code == 0
+    assert "1 of 1 accounts loaded" in out
+    assert _landed(tmp_path, "SELECT DISTINCT platform, client_id FROM landing_campaign_day") == [
+        ("meta", "kvitka")
+    ]
+
+
+def test_ingest_with_a_fixed_window(run: Main, tmp_path: Path) -> None:
+    code, _, _ = run(
+        "ingest", "--platform", "tiktok", "--since", "2026-10-01", "--until", "2026-10-31"
+    )
+
+    assert code == 0
+    assert _landed(tmp_path, "SELECT min(day), max(day) FROM landing_campaign_day") == [
+        (date(2026, 10, 1), date(2026, 10, 31))
+    ]
+
+
+def test_fx_loads_rates_for_the_accounts_currencies(run: Main, tmp_path: Path) -> None:
+    code, out, _ = run("fx", "--days", "2")
+
+    assert code == 0
+    assert "for EUR, UAH, USD" in out
+    assert _landed(tmp_path, "SELECT count(*) FROM landing_fx_rate") == [(6,)]
+
+
+def test_a_failed_account_makes_the_run_fail(run: Main, tmp_path: Path) -> None:
+    accounts = tmp_path / "accounts.toml"
+    accounts.write_text(
+        SYNTHETIC_ACCOUNTS.read_text(encoding="utf-8")
+        + '\n[[clients]]\nid = "gone"\nname = "Gone"\n\n[[clients.accounts]]\n'
+        'platform = "google_ads"\naccount_id = "111-222-3333"\nname = "Gone"\n'
+        'currency = "USD"\ntimezone = "UTC"\n',
+        encoding="utf-8",
+    )
+
+    code, out, _ = run("--accounts", str(accounts), "ingest", "--days", "2")
+
+    assert code == 1
+    assert "FAIL google_ads:1112223333" in out
+    assert "8 of 9 accounts loaded" in out
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (["ingest", "--since", "2026-10-01"], "give --since and --until together"),
+        (["ingest", "--since", "2026-10-01", "--until", "2026-10-02", "--days", "3"], "either"),
+        (["ingest", "--since", "2026-10-02", "--until", "2026-10-01"], "starts after it ends"),
+        (["ingest", "--client", "nobody"], "unknown client ids ['nobody']"),
+        (["--accounts", "missing.toml", "accounts"], "cannot read the accounts file missing.toml"),
+        (["auth", "google-ads"], "set ADSPEND_GOOGLE_ADS__CLIENT_ID"),
+    ],
+)
+def test_a_bad_request_exits_with_a_message(run: Main, args: list[str], message: str) -> None:
+    code, _, err = run(*args)
+
+    assert code == 2
+    assert message in err
+
+
+def test_live_mode_without_credentials_exits_with_the_missing_variable(
+    run: Main, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ADSPEND_MODE", "live")
+
+    code, _, err = run("ingest", "--platform", "tiktok")
+
+    assert code == 2
+    assert "ADSPEND_TIKTOK__ACCESS_TOKEN" in err
+
+
+def test_fake_ads_serves_the_accounts_on_the_given_port(
+    run: Main, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    served: dict[str, Any] = {}
+    monkeypatch.setattr("uvicorn.run", lambda app, **options: served.update(app=app, **options))
+
+    code, _, _ = run("fake-ads", "--port", "8099", "--failure-rate", "0.1", "--as-of", "2026-12-01")
+
+    assert code == 0
+    assert (served["host"], served["port"]) == ("127.0.0.1", 8099)
+
+
+@pytest.mark.parametrize("args", [["fake-ads", "--failure-rate", "2"], ["ingest", "--days", "0"]])
+def test_out_of_range_options_are_refused_by_the_parser(run: Main, args: list[str]) -> None:
+    with pytest.raises(SystemExit) as raised:
+        run(*args)
+    assert raised.value.code == 2
+
+
+def _with_unknown_account(tmp_path: Path) -> Path:
+    accounts = tmp_path / "accounts.toml"
+    accounts.write_text(
+        SYNTHETIC_ACCOUNTS.read_text(encoding="utf-8")
+        + '\n[[clients]]\nid = "gone"\nname = "Gone"\n\n[[clients.accounts]]\n'
+        'platform = "meta"\naccount_id = "555"\nname = "Gone"\n'
+        'currency = "USD"\ntimezone = "UTC"\n',
+        encoding="utf-8",
+    )
+    return accounts
+
+
+def test_accounts_reports_an_account_the_platform_does_not_know(run: Main, tmp_path: Path) -> None:
+    code, out, _ = run("--accounts", str(_with_unknown_account(tmp_path)), "accounts")
+
+    assert code == 1
+    assert "FAIL meta:555" in out
+    assert out.count("ok   ") == 8
+
+
+def test_fx_fails_when_the_bank_stays_unavailable(
+    run: Main, failures: Failures, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ADSPEND_RETRY_ATTEMPTS", "2")
+    failures.script.extend(["server"] * 2)
+
+    code, out, _ = run("fx", "--days", "1")
+
+    assert code == 1
+    assert "FAIL exchange rates" in out
+
+
+def test_auth_prints_the_refresh_token_to_put_in_env(
+    run: Main, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    opened: list[str] = []
+
+    class SignedIn:
+        port = 8765
+
+        def wait_for_code(self, request: AuthorizationRequest, timeout_s: float) -> str:
+            return "4/code"
+
+    def token_endpoint(settings: Settings) -> httpx.AsyncClient:
+        answer = json_response(200, {"access_token": "a", "refresh_token": "1//refresh"})
+        return httpx.AsyncClient(transport=httpx.MockTransport(lambda _: answer))
+
+    monkeypatch.setenv("ADSPEND_GOOGLE_ADS__CLIENT_ID", "client.apps.googleusercontent.com")
+    monkeypatch.setenv("ADSPEND_GOOGLE_ADS__CLIENT_SECRET", "secret")
+    monkeypatch.setattr(cli, "CallbackServer", SignedIn)
+    monkeypatch.setattr(cli, "_http_client", token_endpoint)
+    monkeypatch.setattr("webbrowser.open", opened.append)
+
+    code, out, _ = run("auth", "google-ads")
+
+    assert code == 0
+    assert out.splitlines()[-1] == "ADSPEND_GOOGLE_ADS__REFRESH_TOKEN=1//refresh"
+    assert opened == [out.splitlines()[1]]
+    assert opened[0].startswith("https://accounts.google.com/o/oauth2/v2/auth?")
+
+
+def test_totals_summarise_what_landed(run: Main) -> None:
+    assert run("ingest", "--client", "demo-store", "--days", "5")[0] == 0
+
+    code, out, _ = run("totals")
+
+    assert code == 0
+    lines = out.splitlines()
+    assert len(lines) == 3
+    assert all(" USD " in line and " rows " in line and "spend" in line for line in lines)
+
+
+def test_totals_before_any_ingest_say_what_to_do(run: Main) -> None:
+    code, _, err = run("totals")
+
+    assert code == 2
+    assert "run `adspend ingest` first" in err

@@ -1,0 +1,139 @@
+[project]
+name = "adspend-platform"
+version = "0.1.0"
+description = "Daily ad spend and results from Google Ads, Meta and TikTok for a marketing agency: connectors, a BigQuery warehouse, budget pacing, billing and an assistant on Google Cloud."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.13"
+dependencies = [
+    "duckdb>=1.4,<2",
+    "httpx>=0.29,<0.30",
+    "pydantic>=2.14,<3",
+    "pydantic-settings>=2.16,<3",
+]
+
+[project.optional-dependencies]
+# The fake ad platforms server: local development, tests and demo environments.
+fakeads = [
+    "fastapi>=0.165,<0.166",
+    "uvicorn>=0.38,<1",
+]
+
+[project.scripts]
+adspend = "adspend.cli:main"
+
+[dependency-groups]
+dev = [
+    # The tests run the fake platforms in process.
+    "adspend-platform[fakeads]",
+    "coverage[toml]>=7.17.4,<8",
+    "hypothesis>=6.170,<7",
+    "import-linter>=2.5,<3",
+    "mypy>=2.4,<3",
+    "pytest>=9.2,<10",
+    "pytest-asyncio>=1.5,<2",
+    "ruff>=0.17,<0.18",
+]
+
+[tool.uv]
+default-groups = ["dev"]
+
+[tool.uv.build-backend]
+module-name = "adspend"
+
+[build-system]
+requires = ["uv_build>=0.13.9,<0.14"]
+build-backend = "uv_build"
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = [
+    "E", "F", "W", "I", "B", "UP", "SIM", "RUF", "C90", "PL", "PT", "RET", "BLE", "S",
+    "ASYNC", "DTZ", "PTH", "T20", "PERF",
+]
+ignore = ["PLR2004", "PLC0415"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.pylint]
+max-args = 8
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106", "S107", "S311", "PLR0913"]
+"src/adspend/cli.py" = ["T20"]
+# The synthetic generator draws pseudo-random numbers on purpose; nothing here is security.
+"src/adspend/synthetic/**" = ["S311"]
+"src/adspend/fakeads/**" = ["S311"]
+
+[tool.mypy]
+strict = true
+python_version = "3.13"
+plugins = ["pydantic.mypy"]
+files = ["src", "tests"]
+mypy_path = "src"
+explicit_package_bases = true
+
+[tool.pydantic-mypy]
+init_forbid_extra = true
+init_typed = true
+warn_required_dynamic_aliases = true
+
+[tool.pytest.ini_options]
+# The live checks call real sandboxes; `make live` runs them on purpose.
+addopts = ["--import-mode=importlib", "--strict-markers", "--strict-config", "-ra", "-m", "not live"]
+testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+asyncio_default_test_loop_scope = "function"
+markers = [
+    "live: calls a real ad platform sandbox (needs the credentials in .env)",
+]
+filterwarnings = ["error"]
+
+[tool.coverage.run]
+branch = true
+source = ["adspend"]
+
+[tool.coverage.report]
+fail_under = 95
+show_missing = true
+skip_covered = true
+exclude_also = ["if TYPE_CHECKING:", "@overload", "raise NotImplementedError"]
+
+[tool.importlinter]
+root_package = "adspend"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Layers: entry points, services, adapters, core"
+type = "layers"
+layers = [
+    "adspend.cli",
+    "adspend.settings | adspend.fakeads",
+    "adspend.ingest",
+    "adspend.connectors | adspend.storage | adspend.synthetic",
+    "adspend.core",
+]
+
+[[tool.importlinter.contracts]]
+name = "Adapters do not import each other"
+type = "independence"
+modules = ["adspend.connectors", "adspend.storage", "adspend.synthetic"]
+
+[[tool.importlinter.contracts]]
+name = "The core has no I/O dependencies"
+type = "forbidden"
+source_modules = ["adspend.core"]
+forbidden_modules = ["httpx", "duckdb", "fastapi", "uvicorn", "pydantic_settings"]
+
+[[tool.importlinter.contracts]]
+name = "Connectors know only the platforms, not the fake server"
+type = "forbidden"
+source_modules = ["adspend.connectors", "adspend.ingest"]
+forbidden_modules = ["adspend.fakeads", "adspend.synthetic", "fastapi"]

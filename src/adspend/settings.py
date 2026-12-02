@@ -1,0 +1,132 @@
+"""Configuration from the environment and .env, validated before anything runs.
+
+In synthetic mode every platform is the local fake server and no credential is needed. In live
+mode the connectors call the real APIs, sandbox or production depending on the accounts, and the
+credentials for each platform in use must be set.
+"""
+
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel, Field, SecretStr, ValidationError
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from adspend.connectors.google_ads import GoogleAdsConfig
+from adspend.connectors.meta import MetaConfig
+from adspend.connectors.nbu import NbuConfig
+from adspend.connectors.tiktok import TikTokConfig
+from adspend.core.errors import ConfigError
+
+# What the fake server accepts in place of every credential.
+_SYNTHETIC_CREDENTIAL = "synthetic"
+_SETUP_DOC = "docs/setup/accounts.md"
+
+
+class GoogleAdsSettings(BaseModel):
+    base_url: str = "https://googleads.googleapis.com"
+    api_version: str = "v26"
+    # A URL, not a credential.
+    token_url: str = "https://oauth2.googleapis.com/token"  # noqa: S105
+    client_id: str = ""
+    client_secret: SecretStr = SecretStr("")
+    refresh_token: SecretStr = SecretStr("")
+    login_customer_id: str = ""
+    developer_token: SecretStr = SecretStr("")
+
+
+class MetaSettings(BaseModel):
+    base_url: str = "https://graph.facebook.com"
+    api_version: str = "v26.0"
+    access_token: SecretStr = SecretStr("")
+
+
+class TikTokSettings(BaseModel):
+    # The sandbox host; production accounts use https://business-api.tiktok.com instead.
+    base_url: str = "https://sandbox-ads.tiktok.com"
+    access_token: SecretStr = SecretStr("")
+
+
+class NbuSettings(BaseModel):
+    base_url: str = "https://bank.gov.ua"
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="ADSPEND_", env_nested_delimiter="__", env_file=".env", extra="ignore"
+    )
+
+    mode: Literal["synthetic", "live"] = "synthetic"
+    fake_ads_url: str = "http://127.0.0.1:8070"
+    accounts_file: Path = Path("config/accounts.synthetic.toml")
+    data_dir: Path = Path("data")
+    http_timeout_s: float = Field(default=60.0, gt=0)
+    retry_attempts: int = Field(default=5, ge=1)
+    concurrency: int = Field(default=4, ge=1)
+    google_ads: GoogleAdsSettings = Field(default_factory=GoogleAdsSettings)
+    meta: MetaSettings = Field(default_factory=MetaSettings)
+    tiktok: TikTokSettings = Field(default_factory=TikTokSettings)
+    nbu: NbuSettings = Field(default_factory=NbuSettings)
+
+    def google_ads_config(self) -> GoogleAdsConfig:
+        google = self.google_ads
+        if self.mode == "synthetic":
+            return GoogleAdsConfig(
+                base_url=self.fake_ads_url,
+                api_version=google.api_version,
+                token_url=f"{self.fake_ads_url}/token",
+                client_id=_SYNTHETIC_CREDENTIAL,
+                client_secret=_SYNTHETIC_CREDENTIAL,
+                refresh_token=_SYNTHETIC_CREDENTIAL,
+            )
+        _require(
+            ADSPEND_GOOGLE_ADS__CLIENT_ID=google.client_id,
+            ADSPEND_GOOGLE_ADS__CLIENT_SECRET=google.client_secret.get_secret_value(),
+            ADSPEND_GOOGLE_ADS__REFRESH_TOKEN=google.refresh_token.get_secret_value(),
+        )
+        return GoogleAdsConfig(
+            base_url=google.base_url,
+            api_version=google.api_version,
+            token_url=google.token_url,
+            client_id=google.client_id,
+            client_secret=google.client_secret.get_secret_value(),
+            refresh_token=google.refresh_token.get_secret_value(),
+            login_customer_id=google.login_customer_id.replace("-", "") or None,
+            developer_token=google.developer_token.get_secret_value() or None,
+        )
+
+    def meta_config(self) -> MetaConfig:
+        if self.mode == "synthetic":
+            return MetaConfig(self.fake_ads_url, self.meta.api_version, _SYNTHETIC_CREDENTIAL)
+        token = self.meta.access_token.get_secret_value()
+        _require(ADSPEND_META__ACCESS_TOKEN=token)
+        return MetaConfig(self.meta.base_url, self.meta.api_version, token)
+
+    def tiktok_config(self) -> TikTokConfig:
+        if self.mode == "synthetic":
+            return TikTokConfig(self.fake_ads_url, _SYNTHETIC_CREDENTIAL)
+        token = self.tiktok.access_token.get_secret_value()
+        _require(ADSPEND_TIKTOK__ACCESS_TOKEN=token)
+        return TikTokConfig(self.tiktok.base_url, token)
+
+    def nbu_config(self) -> NbuConfig:
+        return NbuConfig(self.fake_ads_url if self.mode == "synthetic" else self.nbu.base_url)
+
+
+def load_settings() -> Settings:
+    """The settings, or a ConfigError that names each variable that is wrong."""
+    try:
+        return Settings()
+    except ValidationError as e:
+        problems = "; ".join(
+            f"ADSPEND_{'__'.join(str(part) for part in item['loc']).upper()}: {item['msg']}"
+            for item in e.errors()
+        )
+        raise ConfigError(f"invalid settings: {problems}") from e
+
+
+def _require(**values: str) -> None:
+    missing = [name for name, value in values.items() if not value]
+    if missing:
+        raise ConfigError(
+            f"live mode needs {', '.join(missing)} in .env or the environment; see {_SETUP_DOC}"
+        )

@@ -1,0 +1,106 @@
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+
+from adspend.core.errors import ConfigError
+from adspend.settings import Settings, load_settings
+
+
+def _live(monkeypatch: pytest.MonkeyPatch, **values: str) -> Settings:
+    monkeypatch.setenv("ADSPEND_MODE", "live")
+    for name, value in values.items():
+        monkeypatch.setenv(name, value)
+    return Settings()
+
+
+def test_synthetic_mode_points_every_platform_at_the_fake_server() -> None:
+    settings = Settings(fake_ads_url="http://127.0.0.1:9999")
+
+    google = settings.google_ads_config()
+    assert (google.base_url, google.token_url) == (
+        "http://127.0.0.1:9999",
+        "http://127.0.0.1:9999/token",
+    )
+    assert settings.meta_config().base_url == "http://127.0.0.1:9999"
+    assert settings.tiktok_config().base_url == "http://127.0.0.1:9999"
+    assert settings.nbu_config().base_url == "http://127.0.0.1:9999"
+
+
+@pytest.mark.parametrize(
+    ("build", "missing"),
+    [
+        (
+            Settings.google_ads_config,
+            "ADSPEND_GOOGLE_ADS__CLIENT_ID, ADSPEND_GOOGLE_ADS__CLIENT_SECRET",
+        ),
+        (Settings.meta_config, "ADSPEND_META__ACCESS_TOKEN"),
+        (Settings.tiktok_config, "ADSPEND_TIKTOK__ACCESS_TOKEN"),
+    ],
+)
+def test_live_mode_names_each_missing_credential(
+    monkeypatch: pytest.MonkeyPatch, build: Callable[[Settings], object], missing: str
+) -> None:
+    settings = _live(monkeypatch)
+
+    with pytest.raises(ConfigError, match=f"live mode needs {missing}.*docs/setup/accounts.md"):
+        build(settings)
+
+
+def test_live_mode_needs_credentials_only_for_the_platforms_in_use(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = _live(monkeypatch, ADSPEND_META__ACCESS_TOKEN="meta-token")
+
+    assert settings.meta_config().access_token == "meta-token"
+    assert settings.nbu_config().base_url == "https://bank.gov.ua"
+    with pytest.raises(ConfigError):
+        settings.tiktok_config()
+
+
+def test_live_google_settings_come_from_nested_variables(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = _live(
+        monkeypatch,
+        ADSPEND_GOOGLE_ADS__CLIENT_ID="client.apps.googleusercontent.com",
+        ADSPEND_GOOGLE_ADS__CLIENT_SECRET="client-secret",
+        ADSPEND_GOOGLE_ADS__REFRESH_TOKEN="refresh-token",
+        ADSPEND_GOOGLE_ADS__LOGIN_CUSTOMER_ID="123-456-7890",
+    )
+
+    config = settings.google_ads_config()
+
+    assert config.base_url == "https://googleads.googleapis.com"
+    assert config.login_customer_id == "1234567890"
+    assert config.developer_token is None
+    assert "client-secret" not in repr(config)
+    assert "refresh-token" not in repr(config)
+    assert "refresh-token" not in repr(settings)
+
+
+def test_settings_are_read_from_the_env_file(tmp_path: Path) -> None:
+    (tmp_path / ".env").write_text(
+        "ADSPEND_MODE=live\nADSPEND_TIKTOK__ACCESS_TOKEN=from-file\nADSPEND_CONCURRENCY=2\n",
+        encoding="utf-8",
+    )
+
+    settings = Settings()
+
+    assert settings.tiktok_config().access_token == "from-file"
+    assert settings.concurrency == 2
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("ADSPEND_MODE", "production"),
+        ("ADSPEND_CONCURRENCY", "0"),
+        ("ADSPEND_HTTP_TIMEOUT_S", "-1"),
+    ],
+)
+def test_invalid_values_stop_at_startup(
+    monkeypatch: pytest.MonkeyPatch, name: str, value: str
+) -> None:
+    monkeypatch.setenv(name, value)
+
+    with pytest.raises(ConfigError, match=f"invalid settings: {name}: "):
+        load_settings()
