@@ -13,6 +13,7 @@
 | `adspend.settings` | Configuration from the environment and `.env`, validated before anything runs. |
 | `adspend.cli` | The `adspend` command, and the only place that wires settings, connectors and storage together. |
 | `transform/` | The dbt project: staging views over the landing tables, money in UAH, the fact table, monthly reports and budget pacing, on DuckDB or BigQuery. |
+| `infra/` | Terraform for Google Cloud: the Cloud Run job and its schedule, the datasets and the bucket, the secrets, the three service accounts, the GitHub identity provider and the budget. |
 
 import-linter enforces the layers on every check:
 
@@ -49,6 +50,12 @@ depends on test doubles.
 8. `make transform` runs dbt on the same warehouse: source tests, the staging views, the
    conversion at each day's NBU rate, the fact table and the reports, each followed by its
    tests. A failed test stops what depends on it.
+
+`adspend daily`, the command the Cloud Run job runs, does all of this in one go: it checks that
+dbt and the project are there, lands the data (in synthetic mode 120 days from the fake platforms
+in process; in live mode the rates and every account's lookback), then runs `dbt build` as of the
+same Kyiv day, passing dbt the warehouse settings even when they came from a file. Each step runs
+even when the one before it failed, and the exit status says whether anything did.
 
 ## The landing contract
 
@@ -101,6 +108,44 @@ flowchart LR
   can neither drop nor duplicate a row. dbt unit tests pin the conversion, the metrics and the
   pacing with hand-made inputs.
 
+## Deployment
+
+```mermaid
+flowchart LR
+    subgraph github [GitHub]
+        tag[Release tag v*] --> workflow[Deploy workflow]
+    end
+    subgraph gcp [Google Cloud project]
+        wif[Workload Identity Federation]
+        registry[(Artifact Registry)]
+        scheduler[Cloud Scheduler] --> job[Cloud Run job]
+        secrets[(Secret Manager)] -. live mode .-> job
+        job --> bq[(BigQuery)]
+        job --> raw[(Cloud Storage)]
+        budget[Budget] -. e-mail .-> admins[Billing admins]
+    end
+    workflow -- OIDC token --> wif
+    wif -- an hour as adspend-deploy --> registry
+    wif -- image by digest, one run --> job
+```
+
+| Identity | May | Granted on |
+| --- | --- | --- |
+| `adspend-job` | run queries; read and write tables; add objects; read the two secrets in live mode | the project for queries; each dataset, the bucket and each secret otherwise |
+| `adspend-scheduler` | start the job | the job |
+| `adspend-deploy` | push images; update and run the job; act as `adspend-job` | the image registry, the job and that account |
+| GitHub release workflows | act as `adspend-deploy` | that account, through the provider's condition on owner id, repository id and tag |
+
+- The job runs the release's image by digest, as user 10001, with the dbt project read-only
+  and dbt's files under `/tmp`. Terraform sets its environment: the mode, BigQuery and the
+  bucket, and in live mode the paths of the two mounted secrets.
+- Terraform creates the job with Google's sample image and then ignores the image; the
+  deploy workflow points the job at each release and runs it once, so a broken release fails
+  its workflow.
+- The state is in a versioned bucket made by hand, and the provider is pinned by the committed
+  lock file. CI runs `terraform fmt`, `validate` and checkov; the first apply happens on a real
+  project.
+
 ## Decisions
 
 - **Extract and load, then model.** The connectors only normalize into the contract; the
@@ -125,6 +170,10 @@ flowchart LR
   [ADR 3](docs/adr/0003-bigquery-and-dbt.md) has the reasons.
 - **Explicit SQL migrations.** The schema is created by numbered migrations recorded in
   `schema_migrations`, not at startup with `IF NOT EXISTS`.
+- **A scheduled Cloud Run job, deployed without keys.** A batch of a few minutes a day fits a
+  job, inside its free tier, better than a service. Terraform owns the infrastructure and the
+  release workflow the image; GitHub proves itself through OIDC, so no key exists to leak.
+  [ADR 4](docs/adr/0004-cloud-run-job-terraform-keyless-deploys.md) has the reasons.
 
 ## Errors and retries
 
@@ -144,7 +193,8 @@ Anything else is a bug and stops the run with a traceback.
 What we protect: the platform credentials (each can read every client's ad data, and a
 Meta or Google token can do more than read if its scopes allow), and the clients' spend.
 
-- **Credentials** live only in `.env` or the environment (Secret Manager from milestone 3).
+- **Credentials** live only in `.env` or the environment, and in the cloud in Secret Manager,
+  mounted into the job as a file; their values never pass through Terraform or its state.
   Settings hold them as `SecretStr`, and the connector configs leave them out of `repr`.
   Archived pages keep no headers and drop an `access_token` query parameter. httpx's own
   request log is silenced, because Meta's paging URLs carry the token.
@@ -164,8 +214,15 @@ Meta or Google token can do more than read if its scopes allow), and the clients
   dataset and bucket names are checked against Google's rules before they are written into
   SQL or object paths, the bucket blocks public access, archive objects are created and
   never overwritten, and the dbt profile refuses any query over 1 GB.
-- **Supply chain:** dependencies install from `uv.lock`, CI actions are pinned to commit
-  SHAs, and `pip-audit` checks the runtime dependencies on every push.
+- **Google Cloud identities:** no service account has a key. GitHub reaches the project only
+  through Workload Identity Federation, for this repository's release tags, checked by numeric
+  ids that GitHub never reuses. Each identity holds the least it needs (the Deployment table);
+  the job can add objects to the archive but not replace or delete them.
+- **The bill:** a budget alert counts costs before credits, and the dbt profile caps each query
+  at 1 GB; cleanup policies bound the images and the raw archive.
+- **Supply chain:** dependencies install from `uv.lock`, the Terraform provider from its lock
+  file, CI actions are pinned to commit SHAs, `pip-audit` checks everything the images install,
+  and checkov checks the Terraform and the workflows on every push.
 
 ## Extending
 
@@ -191,3 +248,12 @@ Meta or Google token can do more than read if its scopes allow), and the clients
 - `dbt source freshness` warns when nothing has landed for 26 hours and fails after 50.
 - Staging tables in BigQuery are named `_stage_<run id>_<account>` and expire after six hours
   if a run dies before dropping them.
+- In the cloud, each run's output is in the job's logs (Cloud Run, Jobs, `adspend-daily`).
+  `gcloud run jobs execute adspend-daily --region=us-central1 --wait` runs it now; a failed run
+  needs no repair, because the next one lands the same days again. With `alert_email` set, a
+  failed run sends an e-mail.
+- Rollback: run the deploy workflow on the previous tag, or point the job at the previous image,
+  which the registry keeps: `gcloud run jobs update adspend-daily --region=us-central1
+  --image=<registry>/adspend@<digest>`.
+- A new token: add a secret version and destroy the old one (docs/setup/google-cloud.md, Live
+  mode). The next run reads the latest version.

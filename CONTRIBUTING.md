@@ -40,6 +40,17 @@ make demo         # synthetic data, then the models
   `report_metrics`.
 - Every model has its keys tested, and logic beyond a sum has a dbt unit test.
 
+## Infrastructure
+
+- Every change to Google Cloud goes through `infra/`; nothing is changed by hand in the console,
+  except the state bucket and the secret values the setup guide describes.
+- `terraform fmt`, `validate` and checkov must pass. A checkov finding that does not apply is
+  skipped in the resource with a `checkov:skip` comment that says why.
+- A new permission goes to one identity, on the narrowest resource that works, in `iam.tf`.
+- Secret values never go through Terraform; a new secret is created empty and filled with
+  `gcloud secrets versions add` from a file.
+- A provider upgrade updates `.terraform.lock.hcl` in the same commit.
+
 ## Tests
 
 - One test per rule, parametrized over its bad inputs.

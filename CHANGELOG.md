@@ -5,6 +5,32 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-02
+
+### Added
+
+- `adspend daily`, the scheduled run: lands the latest data (synthetic or live) and then runs
+  `dbt build` as of the same Kyiv day, with the warehouse settings passed on to dbt.
+- Terraform for Google Cloud in `infra/`: a Cloud Run job started each morning by Cloud
+  Scheduler, the BigQuery datasets and the raw bucket, Secret Manager for live mode, an image
+  registry with cleanup, three service accounts with the least they need, a budget alert and an
+  optional failure alert, all within the free tier.
+- A deploy workflow: on a release tag it builds the image, pushes it, points the job at it by
+  digest and runs the job once, with credentials from Workload Identity Federation instead of a
+  key file.
+- `ADSPEND_ENV_FILE`, a settings file to read instead of `.env`, and `ADSPEND_TRANSFORM_DIR`.
+- CI checks the Terraform with `fmt`, `validate` and checkov, builds the Cloud Run image and
+  runs the daily command in it and on DuckDB.
+- Decision record 4, and a Google Cloud guide rewritten around Terraform.
+
+### Changed
+
+- The BigQuery landing reads its dataset before creating it, so it runs with rights on its own
+  datasets only, and stops if the dataset is in another location than configured.
+- The Docker image takes several extras (`EXTRAS="fakeads gcp transform-bigquery"`) and carries
+  the dbt project, read-only.
+- The dependency audit covers everything the images install, the BigQuery extras included.
+
 ## [0.2.0] - 2026-12-02
 
 ### Added
@@ -59,5 +85,6 @@ uses [semantic versioning](https://semver.org/).
 - A Docker image and a Compose stack, and CI with lint, import rules, strict types, tests,
   branch coverage, a dependency audit and a Docker run.
 
+[0.3.0]: https://github.com/lecorrr/adspend-platform/releases/tag/v0.3.0
 [0.2.0]: https://github.com/lecorrr/adspend-platform/releases/tag/v0.2.0
 [0.1.0]: https://github.com/lecorrr/adspend-platform/releases/tag/v0.1.0
