@@ -115,3 +115,20 @@ variable "allow_destroy" {
   type        = bool
   default     = false
 }
+
+variable "web" {
+  description = "Whether to run the app: a Cloud Run service and its migration job. Add the two secret values first (docs/setup/google-cloud.md, The app), because the service reads them when it starts."
+  type        = bool
+  default     = false
+}
+
+variable "clients_from_app" {
+  description = "Whether the daily job takes the clients and budgets from the app, and sends it the pacing, instead of the files. Turn it on once the app has clients with ad accounts."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = var.clients_from_app == false || var.web
+    error_message = "The daily job can take its clients from the app only when the app runs: set web = true as well."
+  }
+}

@@ -1,5 +1,6 @@
 .DEFAULT_GOAL := help
-.PHONY: help install format check test live fake-ads ingest fx accounts totals demo transform up down
+.PHONY: help install format check test live fake-ads ingest fx accounts totals demo transform up down \
+	db web web-up
 
 # A global PYTHONPATH, such as the one a sourced ROS 2 setup sets, would put its
 # packages and pytest plugins ahead of the virtual environment's.
@@ -8,6 +9,8 @@ unexport PYTHONPATH
 # dbt reads its settings from the environment, so .env is passed on when there is one.
 ENV_FILE := $(if $(wildcard .env),--env-file .env)
 DBT := uv run $(ENV_FILE) dbt
+# The app's checks and commands read their settings, and the tests their database, from .env too.
+RUN := uv run $(ENV_FILE)
 DBT_PROJECT := --project-dir transform --profiles-dir transform
 AS_OF_VAR := $(if $(AS_OF),--vars '{as_of: "$(AS_OF)"}')
 
@@ -25,6 +28,9 @@ help:
 	@echo "demo       land 120 days of synthetic data in process, build the models, show pacing"
 	@echo "transform  build and test the dbt models on ADSPEND_WAREHOUSE (AS_OF=YYYY-MM-DD optional)"
 	@echo "up, down   the same in Docker: the fake platforms and a data volume"
+	@echo "db         Postgres 18 in Docker on 127.0.0.1:5432, for the app and its tests"
+	@echo "web        the app on http://127.0.0.1:8000 with the demo clients (needs make db)"
+	@echo "web-up     the app in its own image, with Postgres and the migration, in Docker"
 
 install:
 	uv sync --locked
@@ -38,11 +44,13 @@ check:
 	uv run ruff check .
 	uv run lint-imports
 	uv run mypy
-	uv run coverage run -m pytest
+	DJANGO_SETTINGS_MODULE=tests.web.settings uv run python -m adspend.web.manage \
+		makemigrations --check --dry-run
+	$(RUN) coverage run -m pytest
 	uv run coverage report
 
 test:
-	uv run pytest
+	$(RUN) pytest
 
 live:
 	uv run pytest -m live -v
@@ -80,3 +88,14 @@ up:
 
 down:
 	docker compose down
+
+db:
+	docker compose --profile app up --detach --wait postgres
+
+web:
+	$(RUN) adspend-web migrate --no-input
+	$(RUN) adspend-web seed_demo
+	$(RUN) adspend-web runserver 127.0.0.1:8000
+
+web-up:
+	docker compose --profile app up --build --detach --wait web

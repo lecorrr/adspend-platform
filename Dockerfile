@@ -4,8 +4,10 @@ FROM ghcr.io/astral-sh/uv:0.13.10 AS uv
 
 FROM ${PYTHON_IMAGE} AS build
 # The extras to install, separated by spaces; EXTRAS= leaves them all out. The fake platforms are
-# for local stacks and demos. The Cloud Run image adds the Google Cloud adapters and dbt:
+# for local stacks and demos. The Cloud Run job adds the Google Cloud adapters and dbt, the app
+# its own extra:
 #   docker build --build-arg EXTRAS="fakeads gcp transform-bigquery" .
+#   docker build --target web --build-arg EXTRAS=web .
 ARG EXTRAS=fakeads
 COPY --from=uv /uv /usr/local/bin/uv
 ENV UV_COMPILE_BYTECODE=1 \
@@ -25,25 +27,48 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     set -- && for extra in $EXTRAS; do set -- "$@" --extra "$extra"; done \
     && uv sync --locked --no-editable "$@"
 
-FROM ${PYTHON_IMAGE}
+FROM ${PYTHON_IMAGE} AS runtime
 RUN groupadd --system --gid 10001 app \
-    && useradd --system --uid 10001 --gid app --no-create-home --shell /usr/sbin/nologin app \
-    && mkdir /data && chown 10001:10001 /data
+    && useradd --system --uid 10001 --gid app --no-create-home --shell /usr/sbin/nologin app
+ENV PATH=/app/.venv/bin:$PATH \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+WORKDIR /app
+
+# The app, served by gunicorn on $PORT; Cloud Run sets it, and gunicorn binds 0.0.0.0 to it.
+FROM runtime AS web
+COPY --from=build /app/.venv /app/.venv
+# For `adspend-web seed_demo`: the clients and budgets the fake platforms know.
+COPY config/accounts.synthetic.toml config/budgets.synthetic.csv /app/config/
+ENV DJANGO_SETTINGS_MODULE=adspend.web.settings \
+    ADSPEND_WEB_STATIC_ROOT=/app/static \
+    PORT=8080
+# The static files with hashed names, collected once here; the settings need values to load,
+# and none of these is used again.
+RUN ADSPEND_WEB_SECRET_KEY=collectstatic-only-collectstatic-only-collectstatic-only \
+    ADSPEND_WEB_DATABASE_URL=postgresql://build@localhost/unused \
+    adspend-web collectstatic --no-input --verbosity 0
+USER 10001:10001
+EXPOSE 8080
+# Cloud Run's front end is the only peer, so its X-Forwarded-Proto is trusted. No control socket:
+# nothing manages gunicorn from inside the container, and its home directory is read-only.
+CMD ["gunicorn", "adspend.web.wsgi", "--workers", "2", "--threads", "4", "--timeout", "55", \
+     "--access-logfile", "-", "--forwarded-allow-ips", "*", "--no-control-socket"]
+
+# The daily job, and the fake platforms for local stacks. Last, so a plain build makes it.
+FROM runtime AS job
+RUN mkdir /data && chown 10001:10001 /data
 COPY --from=build /app/.venv /app/.venv
 COPY config/accounts.synthetic.toml config/budgets.synthetic.csv /app/config/
 # The dbt project for `adspend daily`. It stays read-only: dbt writes its artifacts under /tmp.
 COPY transform /app/transform
-ENV PATH=/app/.venv/bin:$PATH \
-    PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1 \
-    ADSPEND_ACCOUNTS_FILE=/app/config/accounts.synthetic.toml \
+ENV ADSPEND_ACCOUNTS_FILE=/app/config/accounts.synthetic.toml \
     ADSPEND_BUDGETS_FILE=/app/config/budgets.synthetic.csv \
     ADSPEND_DATA_DIR=/data \
     ADSPEND_TRANSFORM_DIR=/app/transform \
     DBT_TARGET_PATH=/tmp/dbt/target \
     DBT_LOG_PATH=/tmp/dbt/logs \
     DBT_USE_COLORS=false
-WORKDIR /app
 USER 10001:10001
 ENTRYPOINT ["adspend"]
 CMD ["--help"]

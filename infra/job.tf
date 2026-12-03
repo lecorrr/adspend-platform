@@ -29,6 +29,10 @@ locals {
       ADSPEND_ENV_FILE      = "/secrets/settings/adspend.env"
       ADSPEND_ACCOUNTS_FILE = "/secrets/accounts/accounts.toml"
     } : {},
+    # The job proves itself to the app with its own identity token; no secret is needed.
+    var.clients_from_app ? {
+      ADSPEND_APP__URL = local.web_url
+    } : {},
   )
 }
 

@@ -50,5 +50,76 @@ services:
         condition: service_healthy
     profiles: [jobs]
 
+  # The app's database, for `make web`, the app's tests and the app in Docker; Neon runs the
+  # same major version.
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: adspend
+      POSTGRES_PASSWORD: adspend
+      POSTGRES_DB: adspend
+    ports:
+      - 127.0.0.1:${POSTGRES_PORT:-5432}:5432
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      # Over TCP: the server the image runs while it initialises listens on the socket only.
+      test: ["CMD", "pg_isready", "--host", "127.0.0.1", "--username", "adspend"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    security_opt: ["no-new-privileges:true"]
+    logging: *logging
+    restart: unless-stopped
+    profiles: [app]
+
+  # The app in its own image, as Cloud Run runs it, on http://127.0.0.1:8000.
+  web:
+    <<: *hardened
+    image: adspend-web:${APP_VERSION:-local}
+    build:
+      context: .
+      target: web
+      args:
+        EXTRAS: web
+    # The key comes from .env. Without it the migration stops with a message that names it; a
+    # required ${...:?} here would stop every compose command, the other profiles' included.
+    environment: &web-environment
+      ADSPEND_WEB_SECRET_KEY: ${ADSPEND_WEB_SECRET_KEY:-}
+      ADSPEND_WEB_DATABASE_URL: postgresql://adspend:adspend@postgres:5432/adspend
+      ADSPEND_WEB_ALLOWED_HOSTS: 127.0.0.1,localhost
+      ADSPEND_WEB_HTTPS: "false"
+      ADSPEND_WEB_API_TOKEN: ${ADSPEND_WEB_API_TOKEN:-}
+      PORT: "8000"
+    ports:
+      - 127.0.0.1:${WEB_PORT:-8000}:8000
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2)
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    profiles: [app]
+
+  # Brings the database up to date before the app starts, as the release's migration job does.
+  migrate:
+    <<: *hardened
+    image: adspend-web:${APP_VERSION:-local}
+    pull_policy: never
+    command: ["adspend-web", "migrate", "--no-input"]
+    environment: *web-environment
+    depends_on:
+      postgres:
+        condition: service_healthy
+    profiles: [app]
+
 volumes:
   adspend-data:
+  postgres-data:
