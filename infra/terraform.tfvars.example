@@ -12,3 +12,6 @@ budget_amount = 5
 # Optional:
 # mode        = "live"            # after the secrets have values; see Live mode in the guide
 # alert_email = "you@example.com" # about $0.10 a month in Cloud Monitoring
+# The app, after its two secrets have values; see The app in the guide:
+# web              = true
+# clients_from_app = true         # the daily job takes the clients and budgets from the app
