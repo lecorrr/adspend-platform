@@ -8,7 +8,15 @@ import re
 import tomllib
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
 from adspend.core.errors import ConfigError
 from adspend.core.models import (
@@ -26,7 +34,11 @@ _SLUG = re.compile(r"[a-z0-9][a-z0-9-]*")
 _DIGITS = re.compile(r"\d+")
 
 
-class _ConversionsIn(BaseModel):
+# The input models are public: the app builds its JSON from them and checks its forms with them,
+# so the file, the app and the job follow one set of rules.
+
+
+class ConversionsIn(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     count: tuple[str, ...] = Field(min_length=1)
@@ -34,7 +46,7 @@ class _ConversionsIn(BaseModel):
     value: tuple[str, ...] = ()
 
 
-class _AccountIn(BaseModel):
+class AccountIn(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     platform: Platform
@@ -43,7 +55,7 @@ class _AccountIn(BaseModel):
     currency: str
     timezone: str
     lookback_days: int | None = Field(default=None, ge=1, le=90)
-    conversions: _ConversionsIn | None = None
+    conversions: ConversionsIn | None = None
 
     @field_validator("currency")
     @classmethod
@@ -59,23 +71,33 @@ class _AccountIn(BaseModel):
             raise ValueError(f"unknown time zone: {value!r}") from e
         return value
 
-    @model_validator(mode="after")
-    def _account(self) -> "_AccountIn":
-        normalized = normalize_account_id(self.platform, self.account_id)
-        if self.platform is Platform.GOOGLE_ADS and self.conversions is not None:
+    # Field validators run in the order the fields are declared, so the platform is known here;
+    # a platform that failed its own check leaves nothing to check against.
+    @field_validator("account_id")
+    @classmethod
+    def _account_id(cls, value: str, info: ValidationInfo) -> str:
+        platform = info.data.get("platform")
+        return normalize_account_id(platform, value) if platform else value
+
+    @field_validator("conversions")
+    @classmethod
+    def _conversions(
+        cls, value: ConversionsIn | None, info: ValidationInfo
+    ) -> ConversionsIn | None:
+        if info.data.get("platform") is Platform.GOOGLE_ADS and value is not None:
             raise ValueError(
                 "Google Ads counts conversions from the account's own settings; "
                 "remove `conversions`"
             )
-        return self.model_copy(update={"account_id": normalized})
+        return value
 
 
-class _ClientIn(BaseModel):
+class ClientIn(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     id: str
     name: str = Field(min_length=1)
-    accounts: tuple[_AccountIn, ...] = Field(min_length=1)
+    accounts: tuple[AccountIn, ...] = Field(min_length=1)
 
     @field_validator("id")
     @classmethod
@@ -83,13 +105,13 @@ class _ClientIn(BaseModel):
         return check_client_id(value)
 
 
-class _ConfigIn(BaseModel):
+class AccountsDocument(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    clients: tuple[_ClientIn, ...] = Field(min_length=1)
+    clients: tuple[ClientIn, ...] = Field(min_length=1)
 
     @model_validator(mode="after")
-    def _unique(self) -> "_ConfigIn":
+    def _unique(self) -> "AccountsDocument":
         client_ids = [client.id for client in self.clients]
         duplicates = {cid for cid in client_ids if client_ids.count(cid) > 1}
         if duplicates:
@@ -126,23 +148,27 @@ def normalize_account_id(platform: Platform, account_id: str) -> str:
     return value
 
 
-def parse_accounts(text: str, source: str) -> tuple[Client, ...]:
-    """Clients with their accounts; `source` names the file in error messages."""
+def read_accounts_toml(text: str, source: str) -> AccountsDocument:
+    """The file as written, defaults not yet applied; `source` names it in error messages."""
     try:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
         raise ConfigError(f"{source}: not valid TOML: {e}") from e
     try:
-        parsed = _ConfigIn.model_validate(data)
+        return AccountsDocument.model_validate(data)
     except ValidationError as e:
         raise ConfigError(f"{source}: {describe(e)}") from e
-    return tuple(_client(client) for client in parsed.clients)
+
+
+def parse_accounts(text: str, source: str) -> tuple[Client, ...]:
+    """Clients with their accounts; `source` names the file in error messages."""
+    return tuple(_client(client) for client in read_accounts_toml(text, source).clients)
 
 
 def parse_accounts_document(data: object, source: str) -> tuple[Client, ...]:
     """Clients with their accounts from the app's JSON, which has the shape of the TOML file."""
     try:
-        parsed = _ConfigIn.model_validate(data)
+        parsed = AccountsDocument.model_validate(data)
     except ValidationError as e:
         raise ConfigError(f"{source}: {describe(e, 'document')}") from e
     return tuple(_client(client) for client in parsed.clients)
@@ -152,7 +178,7 @@ def all_accounts(clients: tuple[Client, ...]) -> tuple[AdAccount, ...]:
     return tuple(account for client in clients for account in client.accounts)
 
 
-def _client(client: _ClientIn) -> Client:
+def _client(client: ClientIn) -> Client:
     accounts = tuple(
         AdAccount(
             client_id=client.id,

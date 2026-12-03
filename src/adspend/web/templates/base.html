@@ -1,0 +1,39 @@
+{% load static %}<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}adspend{% endblock %}</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="{% static 'adspend/site.css' %}">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="{% url 'dashboard' %}">adspend</a>
+    {% if user.is_authenticated %}
+      <nav aria-label="Sections">
+        <a href="{% url 'dashboard' %}"{% if section == "pacing" %} aria-current="page"{% endif %}>Pacing</a>
+        <a href="{% url 'clients' %}"{% if section == "clients" %} aria-current="page"{% endif %}>Clients</a>
+        <a href="{% url 'alerts' %}"{% if section == "alerts" %} aria-current="page"{% endif %}>Alerts</a>
+        {% if user.is_staff %}<a href="{% url 'admin:index' %}">Admin</a>{% endif %}
+      </nav>
+      <div class="who">
+        <span>{{ user.get_username }}</span>
+        <a href="{% url 'password_change' %}">Password</a>
+        <form method="post" action="{% url 'logout' %}">
+          {% csrf_token %}
+          <button type="submit" class="link">Sign out</button>
+        </form>
+      </div>
+    {% endif %}
+  </header>
+  <main>
+    {% if messages %}
+      <ul class="messages">
+        {% for message in messages %}<li class="{{ message.tags }}">{{ message }}</li>{% endfor %}
+      </ul>
+    {% endif %}
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

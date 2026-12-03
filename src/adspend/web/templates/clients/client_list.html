@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% load display %}
+{% block title %}Clients · adspend{% endblock %}
+{% block content %}
+  <h1>Clients</h1>
+  {% if clients %}
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Client</th>
+            <th scope="col">Id</th>
+            <th scope="col">Manager</th>
+            <th scope="col" class="num">Ad accounts</th>
+            <th scope="col" class="num">{{ this_month|date:"F" }} budget</th>
+            <th scope="col">Latest pacing</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for client in clients %}
+            <tr{% if not client.is_active %} class="inactive"{% endif %}>
+              <th scope="row"><a href="{{ client.get_absolute_url }}">{{ client.name }}</a>{% if not client.is_active %} <span class="tag">inactive</span>{% endif %}</th>
+              <td><code>{{ client.slug }}</code></td>
+              <td>{{ client.account_manager.get_username|default:"-" }}</td>
+              <td class="num">{{ client.active_accounts }}</td>
+              <td class="num">{{ client.budget_this_month|uah }}</td>
+              <td>{% if client.latest_status %}<span class="status status-{{ client.latest_status }}">{{ client.latest_status|label }}</span>{% else %}-{% endif %}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="empty">No clients yet. A lead adds them in the admin, with their ad accounts.</p>
+  {% endif %}
+{% endblock %}

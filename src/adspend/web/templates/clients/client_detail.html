@@ -1,0 +1,111 @@
+{% extends "base.html" %}
+{% load display %}
+{% block title %}{{ client.name }} · adspend{% endblock %}
+{% block content %}
+  <h1>{{ client.name }}{% if not client.is_active %} <span class="tag">inactive</span>{% endif %}</h1>
+  <p class="lede"><code>{{ client.slug }}</code>, managed by
+    {{ client.account_manager.get_username|default:"nobody yet" }}.</p>
+
+  <h2>Ad accounts</h2>
+  {% if accounts %}
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Account</th>
+            <th scope="col">Platform</th>
+            <th scope="col">Id</th>
+            <th scope="col">Currency</th>
+            <th scope="col">Time zone</th>
+            <th scope="col" class="num">Lookback</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for account in accounts %}
+            <tr{% if not account.is_active %} class="inactive"{% endif %}>
+              <th scope="row">{{ account.name }}{% if not account.is_active %} <span class="tag">inactive</span>{% endif %}</th>
+              <td>{{ account.get_platform_display }}</td>
+              <td><code>{{ account.account_id }}</code></td>
+              <td>{{ account.currency }}</td>
+              <td>{{ account.timezone }}</td>
+              <td class="num">{{ account.lookback_days|default:"default" }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="empty">No ad accounts: the daily run skips this client until a lead adds one.</p>
+  {% endif %}
+
+  <h2>Monthly budgets</h2>
+  <div class="scroll fit">
+    <table class="compact">
+      <thead>
+        <tr>
+          <th scope="col">Month</th>
+          <th scope="col" class="num">Budget</th>
+          <th scope="col">Set by</th>
+          {% if can_manage %}<th scope="col"><span class="visually-hidden">Change</span></th>{% endif %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for month, budget in budget_months %}
+          <tr{% if month == this_month %} class="current"{% endif %}>
+            <th scope="row">{{ month|date:"F Y" }}</th>
+            <td class="num">{% if budget %}{{ budget.amount_uah|kopecks }}{% else %}-{% endif %}</td>
+            <td>{% if budget %}{{ budget.updated_by.get_username|default:"imported" }}, {{ budget.updated_at|date:"j M" }}{% endif %}</td>
+            {% if can_manage %}
+              <td><a href="{% url 'budget' client.slug month %}">{% if budget %}Change{% else %}Set{% endif %}</a></td>
+            {% endif %}
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <h2>Pacing this month</h2>
+  {% if pacing %}
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Through</th>
+            <th scope="col" class="num">Spent</th>
+            <th scope="col" class="num">Expected</th>
+            <th scope="col" class="num">Pacing</th>
+            <th scope="col" class="num">Projected</th>
+            <th scope="col">Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for snapshot in pacing %}
+            <tr>
+              <th scope="row">{{ snapshot.through_day|date:"j F" }}</th>
+              <td class="num">{{ snapshot.spend_to_date_uah|uah }}</td>
+              <td class="num">{{ snapshot.expected_to_date_uah|uah }}</td>
+              <td class="num">{{ snapshot.pacing|percent }}</td>
+              <td class="num">{{ snapshot.projected_spend_uah|uah }}</td>
+              <td><span class="status status-{{ snapshot.status }}">{{ snapshot.get_status_display }}</span></td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="empty">No pacing for this client yet.</p>
+  {% endif %}
+
+  <h2>Alerts</h2>
+  {% if alerts %}
+    <ul class="plain">
+      {% for alert in alerts %}
+        <li><span class="status status-{{ alert.kind }}">{{ alert.get_kind_display }}</span>
+          in {{ alert.month|date:"F Y" }}, since {{ alert.opened_on|date:"j M" }}:
+          {% if alert.state in active_states %}<a href="{% url 'alerts' %}">{{ alert.get_state_display }}</a>{% else %}{{ alert.get_resolution_display }} on {{ alert.resolved_on|date:"j M" }}{% endif %}</li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p class="empty">No alerts so far.</p>
+  {% endif %}
+{% endblock %}

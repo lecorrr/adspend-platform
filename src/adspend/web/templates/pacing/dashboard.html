@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% load display %}
+{% block title %}Pacing · adspend{% endblock %}
+{% block content %}
+  <h1>Pacing</h1>
+  {% if through_day %}
+    <p class="lede">Spend through {{ through_day|date:"j F Y" }} against each budget's share of
+      the month: within 10&nbsp;% either way is on track.
+      {% if open_alerts %}<a href="{% url 'alerts' %}">{{ open_alerts }} alert{{ open_alerts|pluralize }} to look at.</a>{% endif %}</p>
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Client</th>
+            <th scope="col">Manager</th>
+            <th scope="col" class="num">Budget</th>
+            <th scope="col" class="num">Spent</th>
+            <th scope="col" class="num">Expected</th>
+            <th scope="col" class="num">Pacing</th>
+            <th scope="col" class="num">Projected</th>
+            <th scope="col">Status</th>
+            <th scope="col">Alert</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for snapshot, alerts in rows %}
+            <tr>
+              <th scope="row"><a href="{{ snapshot.client.get_absolute_url }}">{{ snapshot.client.name }}</a></th>
+              <td>{{ snapshot.client.account_manager.get_username|default:"-" }}</td>
+              <td class="num">{{ snapshot.budget_uah|uah }}</td>
+              <td class="num">{{ snapshot.spend_to_date_uah|uah }}</td>
+              <td class="num">{{ snapshot.expected_to_date_uah|uah }}</td>
+              <td class="num">{{ snapshot.pacing|percent }}</td>
+              <td class="num">{{ snapshot.projected_spend_uah|uah }}</td>
+              <td><span class="status status-{{ snapshot.status }}">{{ snapshot.get_status_display }}</span></td>
+              <td>
+                {% for alert in alerts %}
+                  <a class="state state-{{ alert.state }}" href="{% url 'alerts' %}">{{ alert.get_state_display }}</a>
+                {% empty %}-{% endfor %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="note">Amounts in hryvnias. Expected is the budget's share for the days elapsed;
+      projected carries the daily average to the end of the month.</p>
+    {% if unpaced %}
+      <p class="note">Not in this day's pacing, with no budget and no spend this month:
+        {% for client in unpaced %}<a href="{{ client.get_absolute_url }}">{{ client.name }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}.</p>
+    {% endif %}
+  {% else %}
+    <p class="empty">No pacing yet. The daily run sends it each morning, after it builds the
+      models.</p>
+  {% endif %}
+{% endblock %}

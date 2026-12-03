@@ -14,6 +14,18 @@ uses [semantic versioning](https://semver.org/).
   parsed by the same rules, and `daily` ends by reading `client_pacing` back from the warehouse
   and sending it to the app for the day it covers. The job proves itself with its service
   account's Google identity token, or with a token a local app was given.
+- The app, `adspend.web`: Django 6.1 on Postgres, for the agency's clients, their ad accounts
+  and monthly budgets. It keeps the pacing each daily run sends as a snapshot per day, opens an
+  alert when a client goes over or under its budget's pace or has no budget, and resolves it
+  when the pacing comes back or the month ends; an alert can be acknowledged with a note.
+- Three roles: viewers read; account managers set budgets and handle alerts for their own
+  clients; leads do that for every client and keep clients and ad accounts in the admin.
+- The app's API for the job: the clients with their active accounts and the budgets out, a
+  day's pacing in. It accepts a Google identity token from the listed service accounts, or the
+  token a local job was given, and nothing else.
+- Sign-in protections: Argon2id at OWASP's minimum cost, passwords of 15 characters or more
+  that are not common, a 15-minute lockout after five failures per username and address,
+  HTTPS-only cookies, HSTS and a Content Security Policy.
 
 ### Changed
 
@@ -21,6 +33,7 @@ uses [semantic versioning](https://semver.org/).
   and the synthetic budgets moved to `config/budgets.synthetic.csv`.
 - `cli.py` only parses arguments and prints reports; the wiring, the landing steps and the dbt
   runner moved to their own modules.
+- An account's id and its conversions are checked field by field, so an error names the field.
 
 ### Fixed
 

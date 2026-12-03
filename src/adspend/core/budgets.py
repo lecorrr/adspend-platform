@@ -45,7 +45,7 @@ class BudgetIn(BaseModel):
         return value
 
 
-class _BudgetsDocument(BaseModel):
+class BudgetsDocument(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     budgets: tuple[BudgetIn, ...]
@@ -76,7 +76,7 @@ def parse_budgets_csv(text: str, source: str) -> tuple[Budget, ...]:
 def parse_budgets_document(data: object, source: str) -> tuple[Budget, ...]:
     """Budgets from the app's JSON: {"budgets": [{"client_id", "month", "budget_uah"}, ...]}."""
     try:
-        document = _BudgetsDocument.model_validate(data)
+        document = BudgetsDocument.model_validate(data)
     except ValidationError as e:
         raise ConfigError(f"{source}: {describe(e, 'document')}") from e
     return _budgets(document.budgets, source)

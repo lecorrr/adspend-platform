@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% load display %}
+{% block title %}Alerts · adspend{% endblock %}
+{% block content %}
+  <h1>Alerts</h1>
+  <p class="lede">A client off its budget's pace. An alert closes itself when the pacing is back
+    on track or the month ends; acknowledging it says someone is on it.</p>
+  {% if alerts %}
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Client</th>
+            <th scope="col">Month</th>
+            <th scope="col">Alert</th>
+            <th scope="col">Since</th>
+            <th scope="col" class="num">Pacing then</th>
+            <th scope="col" class="num">Pacing now</th>
+            <th scope="col">State</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for alert in alerts %}
+            <tr>
+              <th scope="row"><a href="{{ alert.client.get_absolute_url }}">{{ alert.client.name }}</a></th>
+              <td>{{ alert.month|date:"F Y" }}</td>
+              <td><span class="status status-{{ alert.kind }}">{{ alert.get_kind_display }}</span></td>
+              <td>{{ alert.opened_on|date:"j M" }}</td>
+              <td class="num">{{ alert.pacing_at_open|percent }}</td>
+              <td class="num">{{ alert.latest_pacing|percent }}</td>
+              <td>
+                {% if alert.state == "acknowledged" %}
+                  <span class="state state-acknowledged">acknowledged</span>
+                  by {{ alert.acknowledged_by.get_username|default:"someone" }}, {{ alert.acknowledged_at|date:"j M H:i" }}
+                  {% if alert.note %}<p class="quote">{{ alert.note }}</p>{% endif %}
+                {% elif alert.client_id in manageable %}
+                  <form method="post" action="{% url 'acknowledge-alert' alert.pk %}" class="inline">
+                    {% csrf_token %}
+                    <label class="visually-hidden" for="note-{{ alert.pk }}">Note</label>
+                    <textarea name="note" id="note-{{ alert.pk }}" rows="1" maxlength="2000" placeholder="What is being done"></textarea>
+                    <button type="submit">Acknowledge</button>
+                  </form>
+                {% else %}
+                  <span class="state state-open">open</span>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="empty">Nothing to look at: every client is on track.</p>
+  {% endif %}
+
+  {% if resolved %}
+    <h2>Recently resolved</h2>
+    <ul class="plain">
+      {% for alert in resolved %}
+        <li><a href="{{ alert.client.get_absolute_url }}">{{ alert.client.name }}</a>,
+          {{ alert.get_kind_display }} in {{ alert.month|date:"F" }}: {{ alert.get_resolution_display }}
+          on {{ alert.resolved_on|date:"j M" }}</li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+{% endblock %}
