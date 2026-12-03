@@ -7,7 +7,7 @@ import sys
 import webbrowser
 from collections.abc import Sequence
 from contextlib import closing
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -17,7 +17,7 @@ from adspend import __version__, loading, transform, wiring
 from adspend.connectors.google_oauth import CallbackServer, authorization_request, exchange_code
 from adspend.core.accounts import all_accounts
 from adspend.core.dates import DateWindow, local_today, trailing_window
-from adspend.core.errors import AdspendError, ConfigError
+from adspend.core.errors import AdspendError, ConfigError, ConnectorError
 from adspend.core.landing import check_account
 from adspend.core.models import AdAccount, Client, Run
 from adspend.core.money import from_micros
@@ -55,6 +55,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         settings = load_settings()
         if args.accounts:
+            if settings.app.url:
+                raise ConfigError(
+                    "--accounts and ADSPEND_APP__URL both say where the clients come from; "
+                    "give one of them"
+                )
             settings = settings.model_copy(update={"accounts_file": args.accounts})
         return int(args.handler(args, settings))
     except AdspendError as e:
@@ -111,7 +116,7 @@ def _parser() -> argparse.ArgumentParser:
     fx.set_defaults(handler=_fx)
 
     budgets = commands.add_parser(
-        "budgets", help="replace the budgets in the landing tables with ADSPEND_BUDGETS_FILE"
+        "budgets", help="replace the budgets in the landing tables with the app's or the file's"
     )
     budgets.set_defaults(handler=_budgets)
 
@@ -145,7 +150,7 @@ def _fake_ads(args: argparse.Namespace, settings: Settings) -> int:
         from adspend.synthetic import SyntheticAds
     except ImportError as e:
         raise ConfigError(loading.FAKEADS_EXTRA) from e
-    clients = wiring.clients(settings)
+    clients = loading.clients(settings)
     as_of: date | None = args.as_of
     app = create_app(
         SyntheticAds(clients, seed=args.seed),
@@ -163,7 +168,7 @@ def _fake_ads(args: argparse.Namespace, settings: Settings) -> int:
 
 
 def _ingest(args: argparse.Namespace, settings: Settings) -> int:
-    accounts = _selected(wiring.clients(settings), args.platform, args.client)
+    accounts = _selected(loading.clients(settings), args.platform, args.client)
     if not accounts:
         raise ConfigError("no account matches the --platform and --client filters")
     run = Run.start()
@@ -179,20 +184,20 @@ def _fx(args: argparse.Namespace, settings: Settings) -> int:
     window = _fixed_window(args) or trailing_window(
         local_today(run.started_at, "Europe/Kyiv"), args.days or _FX_DEFAULT_DAYS
     )
-    wanted = loading.currencies(wiring.clients(settings))
+    wanted = loading.currencies(loading.clients(settings))
     return _print_fx(loading.load_fx(settings, run, window, wanted, wiring.http_client), wanted)
 
 
 def _budgets(args: argparse.Namespace, settings: Settings) -> int:
-    budgets = wiring.budgets(settings)
+    budgets = loading.budgets(settings)
     return _print_budgets(loading.land_budgets(settings, Run.start(), budgets))
 
 
 def _demo(args: argparse.Namespace, settings: Settings) -> int:
     run = Run.start()
     as_of: date = args.as_of or local_today(run.started_at, _AGENCY_TIMEZONE)
-    clients = wiring.clients(settings)
-    budgets = wiring.budgets(settings)
+    clients = loading.clients(settings)
+    budgets = loading.budgets(settings)
     landed = loading.land_synthetic(settings, run, clients, as_of, args.days, args.seed)
     budgeted = loading.land_budgets(settings, run, budgets)
     return max(_print_landed(landed, clients, settings), _print_budgets(budgeted))
@@ -209,8 +214,14 @@ def _daily(args: argparse.Namespace, settings: Settings) -> int:
     # Checked before anything lands: a job without dbt or its project is a broken deployment, and
     # one that cannot read its accounts or budgets is a broken configuration.
     build = transform.build_command(settings, as_of)
-    clients = wiring.clients(settings)
-    budgets = wiring.budgets(settings)
+    try:
+        clients = loading.clients(settings)
+        budgets = loading.budgets(settings)
+    except ConnectorError as e:
+        # The app is down or refused the job: there is nothing to land for, today.
+        print(f"FAIL clients and budgets: {e}")
+        print(f"daily run {run.id} as of {as_of}: landing FAILED, nothing to build")
+        return 1
     if settings.mode == "synthetic":
         synthetic = loading.land_synthetic(
             settings, run, clients, as_of, _DAILY_SYNTHETIC_DAYS, _SEED
@@ -226,8 +237,22 @@ def _daily(args: argparse.Namespace, settings: Settings) -> int:
         landed = max(rated, _print_accounts(report, settings))
     landed = max(landed, _print_budgets(loading.land_budgets(settings, run, budgets)))
     built = transform.run(build, settings)
-    print(f"daily run {run.id} as of {as_of}: landing {_outcome(landed)}, models {_outcome(built)}")
-    return max(landed, built)
+    summary = (
+        f"daily run {run.id} as of {as_of}: landing {_outcome(landed)}, models {_outcome(built)}"
+    )
+    if not settings.app.url:
+        print(summary)
+        return max(landed, built)
+    # Pacing as of today covers the days up to yesterday; models that failed may not have
+    # refreshed it, so the app hears nothing rather than something stale.
+    through_day = as_of - timedelta(days=1)
+    if built:
+        print(f"skip pacing through {through_day}: the models failed")
+        print(f"{summary}, pacing not sent")
+        return 1
+    sent = _print_published(loading.publish_pacing(settings, through_day))
+    print(f"{summary}, pacing {_outcome(sent)}")
+    return max(landed, sent)
 
 
 def _print_accounts(report: IngestReport, settings: Settings) -> int:
@@ -261,6 +286,21 @@ def _print_budgets(result: BudgetsResult) -> int:
     return 0
 
 
+def _print_published(published: loading.Published) -> int:
+    if published.receipt is None:
+        print(f"FAIL pacing through {published.through_day}: {published.error}")
+        return 1
+    receipt = published.receipt
+    print(
+        f"ok   pacing through {published.through_day}: {published.rows} clients sent to the app; "
+        f"alerts {receipt.alerts_opened} opened, {receipt.alerts_resolved} resolved, "
+        f"{receipt.alerts_open} open"
+    )
+    if receipt.unknown_clients:
+        print(f"     the app does not know {', '.join(receipt.unknown_clients)}")
+    return 0
+
+
 def _print_landed(landed: loading.Landed, clients: tuple[Client, ...], settings: Settings) -> int:
     accounts = _print_accounts(landed.accounts, settings)
     return max(accounts, _print_fx(landed.fx, loading.currencies(clients)))
@@ -271,7 +311,7 @@ def _outcome(code: int) -> str:
 
 
 def _accounts(args: argparse.Namespace, settings: Settings) -> int:
-    accounts = all_accounts(wiring.clients(settings))
+    accounts = all_accounts(loading.clients(settings))
 
     async def go() -> int:
         problems = 0

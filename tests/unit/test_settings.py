@@ -167,3 +167,42 @@ def test_google_cloud_defaults_fit_the_free_tier(monkeypatch: pytest.MonkeyPatch
         "adspend_analytics",
     )
     assert settings.gcs_bucket() == "adspend-demo-raw"
+
+
+@pytest.mark.parametrize(
+    ("url", "kept"),
+    [
+        (
+            "https://adspend-web-870444657096.us-central1.run.app/",
+            "https://adspend-web-870444657096.us-central1.run.app",
+        ),
+        ("http://127.0.0.1:8000", "http://127.0.0.1:8000"),
+        ("http://localhost:8000/", "http://localhost:8000"),
+        ("", ""),
+    ],
+)
+def test_the_apps_address_is_kept_without_a_trailing_slash(
+    monkeypatch: pytest.MonkeyPatch, url: str, kept: str
+) -> None:
+    monkeypatch.setenv("ADSPEND_APP__URL", url)
+
+    assert load_settings().app.url == kept
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://adspend.example.com",
+        "http://10.0.0.5:8000",
+        "https://adspend.example.com/api",
+        "https://adspend.example.com?x=1",
+        "ftp://adspend.example.com",
+    ],
+)
+def test_tokens_never_go_to_an_address_over_plain_http_or_with_a_path(
+    monkeypatch: pytest.MonkeyPatch, url: str
+) -> None:
+    monkeypatch.setenv("ADSPEND_APP__URL", url)
+
+    with pytest.raises(ConfigError, match="ADSPEND_APP__URL: Value error, the app's address is"):
+        load_settings()

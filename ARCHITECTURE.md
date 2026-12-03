@@ -4,9 +4,9 @@
 
 | Module | Owns |
 | --- | --- |
-| `adspend.core` | The landing contract (`CampaignDay`), accounts and their validation, money in micros, date windows, the rules every batch must pass, and the ports the service needs. No I/O. |
-| `adspend.connectors` | One adapter per API: Google Ads, Meta, TikTok and the NBU, plus the Google sign-in. Each validates answers at the boundary and maps them to the contract. `http.py` holds the shared retries, exact JSON decoding and raw pages. |
-| `adspend.storage` | The raw archive, gzipped JSON Lines on disk or in Cloud Storage in one format, and the landing tables in DuckDB or BigQuery, each with numbered migrations. |
+| `adspend.core` | The landing contract (`CampaignDay`), accounts and budgets and their validation, money in micros, date windows, the rules every batch must pass, the pacing rows the job sends the app, and the ports the service needs. No I/O. |
+| `adspend.connectors` | One adapter per API: Google Ads, Meta, TikTok and the NBU, plus the Google sign-in and the app's API. Each validates answers at the boundary and maps them to the contract. `http.py` holds the shared retries, exact JSON decoding and raw pages. |
+| `adspend.storage` | The raw archive, gzipped JSON Lines on disk or in Cloud Storage in one format; the landing tables in DuckDB or BigQuery, each with numbered migrations; and readers for the models dbt builds there. |
 | `adspend.synthetic` | Deterministic campaigns and daily results for any account. |
 | `adspend.fakeads` | The fake APIs: the real paths, JSON and error envelopes, serving the synthetic data, with failures that can be injected. |
 | `adspend.ingest` | The use case: for each account fetch, archive, check and replace; for each run a report. |

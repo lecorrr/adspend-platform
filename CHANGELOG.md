@@ -10,6 +10,10 @@ uses [semantic versioning](https://semver.org/).
 - Budgets land in the warehouse like any other input: `landing_budget` holds each client's
   budget per month, replaced as a whole from `ADSPEND_BUDGETS_FILE` by `adspend budgets` and on
   every `demo` and `daily` run, with a migration for DuckDB and BigQuery.
+- `ADSPEND_APP__URL`: the clients and budgets come from the app's API instead of the two files,
+  parsed by the same rules, and `daily` ends by reading `client_pacing` back from the warehouse
+  and sending it to the app for the day it covers. The job proves itself with its service
+  account's Google identity token, or with a token a local app was given.
 
 ### Changed
 

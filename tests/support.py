@@ -124,3 +124,19 @@ async def mock_http(
             jitter=lambda: 1.0,
             now=clock or Clock(),
         )
+
+
+class FakeApp:
+    """The app's API with canned answers per path, the last one repeated; it records what it was
+    sent. Any other path is a 404, as the app answers it."""
+
+    def __init__(self, answers: dict[str, list[httpx.Response]]) -> None:
+        self.answers = answers
+        self.requests: list[httpx.Request] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        queue = self.answers.get(request.url.path)
+        if not queue:
+            return json_response(404, {"error": "not found"})
+        return queue.pop(0) if len(queue) > 1 else queue[0]

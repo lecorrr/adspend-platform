@@ -191,6 +191,9 @@ Settings come from the environment or `.env` ([.env.example](.env.example) lists
 | `ADSPEND_ARCHIVE` | `local` | Where raw responses go: `local` or `gcs`. |
 | `ADSPEND_ACCOUNTS_FILE` | `config/accounts.synthetic.toml` | The clients and accounts. |
 | `ADSPEND_BUDGETS_FILE` | `config/budgets.synthetic.csv` | Each client's budget per month in UAH. |
+| `ADSPEND_APP__URL` |  | The app's address. When set, the clients and budgets come from the app instead of the two files, and `daily` sends it the day's pacing. |
+| `ADSPEND_APP__TOKEN` |  | The token a local app accepts. Empty on Google Cloud, where the job sends its service account's identity token. |
+| `ADSPEND_APP__AUDIENCE` | the app's address | Whom that identity token is for. |
 | `ADSPEND_DATA_DIR` | `data` | The local DuckDB files and raw archive. |
 | `ADSPEND_TRANSFORM_DIR` | `transform` | The dbt project that `adspend daily` builds. |
 | `ADSPEND_ENV_FILE` |  | A file to read settings from instead of `.env`; it has to exist. The Cloud Run job mounts its secrets as one. |

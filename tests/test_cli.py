@@ -1,8 +1,10 @@
+import calendar
 import json
 import shutil
 import sys
 from collections.abc import Callable
 from datetime import UTC, date, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +19,14 @@ from adspend.fakeads import Failures, create_app
 from adspend.settings import Settings
 from adspend.synthetic import SyntheticAds
 from tests.google_fakes import FakeBigQuery, FakeStorage
-from tests.support import NOW, ROOT, SYNTHETIC_ACCOUNTS, SYNTHETIC_BUDGETS, json_response
+from tests.support import (
+    NOW,
+    ROOT,
+    SYNTHETIC_ACCOUNTS,
+    SYNTHETIC_BUDGETS,
+    FakeApp,
+    json_response,
+)
 
 Main = Callable[..., tuple[int, str, str]]
 
@@ -38,10 +47,11 @@ def run(
 
     monkeypatch.setattr(wiring, "http_client", client)
     monkeypatch.setenv("ADSPEND_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("ADSPEND_ACCOUNTS_FILE", str(SYNTHETIC_ACCOUNTS))
     monkeypatch.setenv("ADSPEND_BUDGETS_FILE", str(SYNTHETIC_BUDGETS))
 
     def main(*args: str) -> tuple[int, str, str]:
-        code = cli.main(["--accounts", str(SYNTHETIC_ACCOUNTS), *args])
+        code = cli.main(list(args))
         out, err = capsys.readouterr()
         return code, out, err
 
@@ -567,3 +577,238 @@ def test_dbt_is_looked_up_beside_this_interpreter() -> None:
     assert transform.venv_bin() == Path(sys.executable).parent
     # The development environment installs the transform extra, so its dbt is there.
     assert shutil.which("dbt", path=str(transform.venv_bin())) is not None
+
+
+APP_URL = "https://app.test"
+KVITKA_IN_THE_APP = {
+    "clients": [
+        {
+            "id": "kvitka",
+            "name": "Kvitka Flowers",
+            "accounts": [
+                {
+                    "platform": "meta",
+                    "account_id": "1023456789012341",
+                    "name": "Kvitka | Meta",
+                    "currency": "UAH",
+                    "timezone": "Europe/Kyiv",
+                    "lookback_days": None,
+                    "conversions": None,
+                }
+            ],
+        }
+    ]
+}
+KVITKA_BUDGET = {
+    "budgets": [{"client_id": "kvitka", "month": "2026-12-01", "budget_uah": "650000"}]
+}
+RECEIPT = {"clients": 1, "unknown_clients": [], "alerts": {"opened": 1, "resolved": 0, "open": 1}}
+_PACING_TABLE = """
+CREATE SCHEMA analytics;
+CREATE TABLE analytics.analytics.client_pacing AS
+SELECT 'kvitka' AS client_id, DATE '{month}' AS month, DATE '{day}' AS through_day,
+    {elapsed}::BIGINT AS days_elapsed, {days}::BIGINT AS days_in_month,
+    650000.000000::DECIMAL(38, 6) AS budget_uah, 25000.50::DECIMAL(38, 2) AS spend_to_date_uah,
+    20967.74::DOUBLE AS expected_to_date_uah, 1.192::DOUBLE AS pacing,
+    775015.50::DOUBLE AS projected_spend_uah, 'over' AS status
+"""
+
+
+def _models_built_through(tmp_path: Path, day: str) -> None:
+    """client_pacing as dbt would have left it; the fake dbt builds nothing."""
+    through = date.fromisoformat(day)
+    sql = _PACING_TABLE.format(
+        month=through.replace(day=1),
+        day=through,
+        elapsed=through.day,
+        days=calendar.monthrange(through.year, through.month)[1],
+    )
+    (tmp_path / "data").mkdir(exist_ok=True)
+    with duckdb.connect(str(tmp_path / "data" / "analytics.duckdb")) as db:
+        db.execute(sql)
+
+
+@pytest.fixture
+def app(monkeypatch: pytest.MonkeyPatch) -> FakeApp:
+    """The app at APP_URL with kvitka and its budget, accepting the day's pacing."""
+    fake = FakeApp(
+        {
+            "/api/v1/clients": [json_response(200, KVITKA_IN_THE_APP)],
+            "/api/v1/budgets": [json_response(200, KVITKA_BUDGET)],
+            "/api/v1/pacing/2026-12-01": [json_response(200, RECEIPT)],
+        }
+    )
+
+    def client(settings: Settings) -> httpx.AsyncClient:
+        return httpx.AsyncClient(transport=httpx.MockTransport(fake), timeout=10)
+
+    monkeypatch.setattr(wiring, "http_client", client)
+    monkeypatch.setenv("ADSPEND_APP__URL", APP_URL)
+    monkeypatch.setenv("ADSPEND_APP__TOKEN", "local-app-token")
+    return fake
+
+
+@pytest.mark.usefixtures("on_2_december")
+def test_daily_with_the_app_lands_its_clients_and_budgets_and_sends_the_pacing(
+    run: Main, dbt: Path, app: FakeApp, tmp_path: Path
+) -> None:
+    _models_built_through(tmp_path, "2026-12-01")
+
+    code, out, _ = run("daily")
+
+    assert code == 0, out
+    assert "1 of 1 accounts loaded" in out
+    assert "ok   budgets: 1 months for 1 clients" in out
+    assert (
+        "ok   pacing through 2026-12-01: 1 clients sent to the app; "
+        "alerts 1 opened, 0 resolved, 1 open"
+    ) in out
+    assert out.rstrip().endswith("landing ok, models ok, pacing ok")
+    assert _landed(tmp_path, "SELECT DISTINCT client_id FROM landing_campaign_day") == [("kvitka",)]
+    assert _landed(tmp_path, "SELECT client_id, month, budget_micros FROM landing_budget") == [
+        ("kvitka", date(2026, 12, 1), 650_000_000_000)
+    ]
+    assert [(r.method, r.url.path) for r in app.requests] == [
+        ("GET", "/api/v1/clients"),
+        ("GET", "/api/v1/budgets"),
+        ("PUT", "/api/v1/pacing/2026-12-01"),
+    ]
+    assert {r.headers["Authorization"] for r in app.requests} == {"Bearer local-app-token"}
+    (sent,) = json.loads(app.requests[-1].content)["rows"]
+    assert (sent["client_id"], sent["spend_to_date_uah"], sent["pacing"]) == (
+        "kvitka",
+        "25000.50",
+        "1.192",
+    )
+
+
+@pytest.mark.usefixtures("on_2_december")
+def test_daily_lands_nothing_when_the_app_cannot_be_reached(
+    run: Main, dbt: Path, app: FakeApp, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app.answers["/api/v1/clients"] = [json_response(503, {"error": "starting"})]
+    monkeypatch.setenv("ADSPEND_RETRY_ATTEMPTS", "1")
+
+    code, out, _ = run("daily")
+
+    assert code == 1
+    assert "FAIL clients and budgets: the app: HTTP 503 on GET /api/v1/clients: starting" in out
+    assert out.rstrip().endswith("landing FAILED, nothing to build")
+    assert not (tmp_path / "data").exists()
+    assert _dbt_calls(dbt) == []
+
+
+@pytest.mark.usefixtures("on_2_december")
+def test_daily_sends_no_pacing_when_the_models_failed(
+    run: Main, dbt: Path, app: FakeApp, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _models_built_through(tmp_path, "2026-12-01")
+    monkeypatch.setenv("FAKE_DBT_EXIT", "1")
+
+    code, out, _ = run("daily")
+
+    assert code == 1
+    assert "skip pacing through 2026-12-01: the models failed" in out
+    assert out.rstrip().endswith("models FAILED, pacing not sent")
+    assert all(request.method == "GET" for request in app.requests)
+
+
+@pytest.mark.usefixtures("on_2_december")
+def test_daily_sends_no_pacing_for_another_day_than_yesterday(
+    run: Main, dbt: Path, app: FakeApp, tmp_path: Path
+) -> None:
+    _models_built_through(tmp_path, "2026-11-30")
+
+    code, out, _ = run("daily")
+
+    assert code == 1
+    assert (
+        "FAIL pacing through 2026-12-01: client_pacing is through 2026-11-30, not 2026-12-01"
+    ) in out
+    assert out.rstrip().endswith("models ok, pacing FAILED")
+    assert all(request.method == "GET" for request in app.requests)
+
+
+@pytest.mark.usefixtures("on_2_december")
+def test_clients_the_app_does_not_know_are_named(
+    run: Main, dbt: Path, app: FakeApp, tmp_path: Path
+) -> None:
+    _models_built_through(tmp_path, "2026-12-01")
+    receipt = {**RECEIPT, "unknown_clients": ["gone-client"]}
+    app.answers["/api/v1/pacing/2026-12-01"] = [json_response(200, receipt)]
+
+    code, out, _ = run("daily")
+
+    assert code == 0
+    assert "the app does not know gone-client" in out
+
+
+def test_the_accounts_option_and_the_app_cannot_both_name_the_clients(
+    run: Main, app: FakeApp
+) -> None:
+    code, _, err = run("--accounts", str(SYNTHETIC_ACCOUNTS), "accounts")
+
+    assert code == 2
+    assert "--accounts and ADSPEND_APP__URL both say where the clients come from" in err
+    assert app.requests == []
+
+
+def test_budgets_from_the_app_replace_the_landed_ones(
+    run: Main, app: FakeApp, tmp_path: Path
+) -> None:
+    code, out, _ = run("budgets")
+
+    assert code == 0
+    assert out.strip() == "ok   budgets: 1 months for 1 clients"
+    assert [r.url.path for r in app.requests] == ["/api/v1/budgets"]
+
+
+@pytest.mark.usefixtures("on_2_december")
+def test_pacing_the_app_refuses_fails_the_run_with_its_reason(
+    run: Main, dbt: Path, app: FakeApp, tmp_path: Path
+) -> None:
+    _models_built_through(tmp_path, "2026-12-01")
+    refusal = json_response(400, {"error": "kvitka: days_elapsed is 1, not 2"})
+    app.answers["/api/v1/pacing/2026-12-01"] = [refusal]
+
+    code, out, _ = run("daily")
+
+    assert code == 1
+    assert "FAIL pacing through 2026-12-01: the app: HTTP 400 on PUT" in out
+    assert "days_elapsed is 1, not 2" in out
+
+
+@pytest.mark.usefixtures("on_2_december")
+def test_daily_on_bigquery_sends_the_pacing_bigquery_built(
+    run: Main, dbt: Path, app: FakeApp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pacing = {
+        "client_id": "kvitka",
+        "month": date(2026, 12, 1),
+        "through_day": date(2026, 12, 1),
+        "days_elapsed": 1,
+        "days_in_month": 31,
+        "budget_uah": None,
+        "spend_to_date_uah": Decimal("100.00"),
+        "expected_to_date_uah": None,
+        "pacing": None,
+        "projected_spend_uah": Decimal("3100.00"),
+        "status": "no_budget",
+    }
+    warehouse, storage = FakeBigQuery(pacing=[pacing]), FakeStorage()
+    monkeypatch.setattr("google.cloud.bigquery.Client", lambda **_: warehouse)
+    monkeypatch.setattr("google.cloud.storage.Client", lambda **_: storage)
+    for name, value in {
+        "ADSPEND_WAREHOUSE": "bigquery",
+        "ADSPEND_ARCHIVE": "gcs",
+        "ADSPEND_BIGQUERY__PROJECT": "adspend-demo",
+        "ADSPEND_GCS__BUCKET": "adspend-raw",
+    }.items():
+        monkeypatch.setenv(name, value)
+
+    code, out, _ = run("daily")
+
+    assert code == 0, out
+    assert any("adspend_analytics.client_pacing" in s.sql for s in warehouse.statements)
+    (sent,) = json.loads(app.requests[-1].content)["rows"]
+    assert (sent["status"], sent["budget_uah"]) == ("no_budget", None)

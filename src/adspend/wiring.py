@@ -1,12 +1,13 @@
-"""The adapters the settings ask for: the accounts and budgets, the connectors, the landing tables,
-the raw archive and the HTTP clients. This module is the one place that knows every adapter; the use
-cases get theirs passed in."""
+"""The adapters the settings ask for: the accounts and budgets files, the connectors, the app's
+API, the landing tables, the models to read back, the raw archive and the HTTP clients. This
+module is the one place that knows every adapter; the use cases get theirs passed in."""
 
 from collections.abc import Callable
 
 import httpx
 
 from adspend import __version__
+from adspend.connectors.app import AppApi, google_identity_tokens, static_token
 from adspend.connectors.google_ads import GoogleAdsSource
 from adspend.connectors.http import Http, RetryPolicy
 from adspend.connectors.meta import MetaSource
@@ -16,15 +17,16 @@ from adspend.core.budgets import parse_budgets_csv
 from adspend.core.errors import ConfigError
 from adspend.core.models import Budget, Client
 from adspend.core.platforms import Platform
-from adspend.core.ports import CampaignSource, LandingSink, RawArchive
+from adspend.core.ports import CampaignSource, LandingSink, PacingSource, RawArchive
 from adspend.settings import Settings
 from adspend.storage.duckdb_landing import DuckDBLanding
+from adspend.storage.duckdb_reports import DuckDBReports
 from adspend.storage.raw_archive import LocalRawArchive
 
 type HttpClientFor = Callable[[Settings], httpx.AsyncClient]
 
 
-def clients(settings: Settings) -> tuple[Client, ...]:
+def clients_from_file(settings: Settings) -> tuple[Client, ...]:
     path = settings.accounts_file
     try:
         text = path.read_text(encoding="utf-8")
@@ -33,7 +35,7 @@ def clients(settings: Settings) -> tuple[Client, ...]:
     return parse_accounts(text, source=str(path))
 
 
-def budgets(settings: Settings) -> tuple[Budget, ...]:
+def budgets_from_file(settings: Settings) -> tuple[Budget, ...]:
     path = settings.budgets_file
     try:
         text = path.read_text(encoding="utf-8")
@@ -97,6 +99,33 @@ def google_client[T](create: Callable[[], T]) -> T:
             "no Google Cloud credentials: run `gcloud auth application-default login`; "
             "see docs/setup/google-cloud.md"
         ) from e
+
+
+def reports(settings: Settings) -> PacingSource:
+    """The models dbt built on the warehouse in the settings, to read back."""
+    if settings.warehouse == "duckdb":
+        return DuckDBReports(settings.data_dir / "analytics.duckdb")
+    project = settings.bigquery_project()
+    try:
+        from google.cloud import bigquery
+
+        from adspend.storage.bigquery_reports import BigQueryReports
+    except ImportError as e:
+        raise ConfigError("the BigQuery warehouse needs its extra: uv sync --extra gcp") from e
+    client = google_client(
+        lambda: bigquery.Client(project=project, location=settings.bigquery.location)
+    )
+    return BigQueryReports(client, settings.bigquery.analytics_dataset, settings.bigquery.location)
+
+
+def app_api(settings: Settings, http: Http) -> AppApi:
+    """The app's API, with the job's identity token on Google Cloud or the local app's token."""
+    app = settings.app
+    if not app.url:
+        raise ConfigError("the app's API needs ADSPEND_APP__URL")
+    token = app.token.get_secret_value()
+    tokens = static_token(token) if token else google_identity_tokens(http, app.audience or app.url)
+    return AppApi(app.url, tokens, http)
 
 
 def landing_name(settings: Settings) -> str:

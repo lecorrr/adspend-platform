@@ -37,6 +37,7 @@ class FakeBigQuery:
     project: str = "adspend-demo"
     applied: set[str] = field(default_factory=set)
     totals: list[Mapping[str, object]] = field(default_factory=list)
+    pacing: list[Mapping[str, object]] = field(default_factory=list)
     # A failure for the first statement or load whose text contains the key.
     failures: dict[str, Exception] = field(default_factory=dict)
     statements: list[Statement] = field(default_factory=list)
@@ -91,9 +92,12 @@ class FakeBigQuery:
         return FakeJob(error=self._failure(destination))
 
     def query(
-        self, sql: str, job_config: bigquery.QueryJobConfig, location: str | None = None
+        self,
+        sql: str,
+        job_config: bigquery.QueryJobConfig | None = None,
+        location: str | None = None,
     ) -> FakeJob:
-        params = {p.name: p.value for p in job_config.query_parameters}
+        params = {p.name: p.value for p in job_config.query_parameters} if job_config else {}
         self.statements.append(Statement(sql, params))
         error = self._failure(sql)
         if "MERGE" in sql:
@@ -102,6 +106,8 @@ class FakeBigQuery:
             return FakeJob([{"version": version} for version in sorted(self.applied)], error)
         if "row_count" in sql:
             return FakeJob(self.totals, error)
+        if "client_pacing" in sql:
+            return FakeJob(self.pacing, error)
         return FakeJob(error=error)
 
     def close(self) -> None:

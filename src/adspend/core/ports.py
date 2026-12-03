@@ -15,6 +15,7 @@ from adspend.core.models import (
     RawPage,
     Run,
 )
+from adspend.core.pacing import PacingRow
 from adspend.core.platforms import Platform
 
 
@@ -55,5 +56,13 @@ class LandingSink(Protocol):
         ...
 
     def totals(self) -> list[LandedTotal]: ...
+
+    def close(self) -> None: ...
+
+
+class PacingSource(Protocol):
+    """The models' budget pacing, as the last dbt build left it."""
+
+    def pacing(self) -> tuple[PacingRow, ...]: ...
 
     def close(self) -> None: ...

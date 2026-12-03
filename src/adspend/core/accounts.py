@@ -1,6 +1,7 @@
-"""The agency's clients and ad accounts, parsed from TOML and checked before anything runs.
+"""The agency's clients and ad accounts, parsed from the TOML file or from the app's JSON of the
+same shape, and checked before anything runs.
 
-Reading the file is the caller's job, so this module stays free of I/O.
+Reading the file or calling the app is the caller's job, so this module stays free of I/O.
 """
 
 import re
@@ -135,6 +136,15 @@ def parse_accounts(text: str, source: str) -> tuple[Client, ...]:
         parsed = _ConfigIn.model_validate(data)
     except ValidationError as e:
         raise ConfigError(f"{source}: {describe(e)}") from e
+    return tuple(_client(client) for client in parsed.clients)
+
+
+def parse_accounts_document(data: object, source: str) -> tuple[Client, ...]:
+    """Clients with their accounts from the app's JSON, which has the shape of the TOML file."""
+    try:
+        parsed = _ConfigIn.model_validate(data)
+    except ValidationError as e:
+        raise ConfigError(f"{source}: {describe(e, 'document')}") from e
     return tuple(_client(client) for client in parsed.clients)
 
 

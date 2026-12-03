@@ -9,10 +9,11 @@ ADSPEND_ENV_FILE names a file to read instead of .env; the Cloud Run job mounts 
 """
 
 import os
+import re
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, Field, SecretStr, ValidationError
+from pydantic import BaseModel, Field, SecretStr, ValidationError, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from adspend.connectors.google_ads import GoogleAdsConfig
@@ -30,6 +31,7 @@ _GOOGLE_CLOUD_DOC = "docs/setup/google-cloud.md"
 _PROJECT = r"^([a-z][a-z0-9-]{4,28}[a-z0-9])?$"
 _DATASET = r"^[A-Za-z0-9_]{1,1024}$"
 _BUCKET = r"^([a-z0-9][a-z0-9._-]{1,220}[a-z0-9])?$"
+_APP_URL = re.compile(r"https://[A-Za-z0-9.-]+(:\d+)?|http://(localhost|127\.0\.0\.1):\d+")
 
 
 class GoogleAdsSettings(BaseModel):
@@ -74,6 +76,28 @@ class GcsSettings(BaseModel):
     prefix: str = Field(default="raw", pattern=r"^[A-Za-z0-9._/-]+$")
 
 
+class AppSettings(BaseModel):
+    # The app's address. Empty: the clients and budgets come from the files instead, and no
+    # pacing is sent anywhere.
+    url: str = ""
+    # Whom the identity token is for; the app's address unless the app was told otherwise.
+    audience: str = ""
+    # The token a local app accepts (its ADSPEND_WEB_API_TOKEN). Empty on Google Cloud, where
+    # the job proves itself with its service account's identity token instead.
+    token: SecretStr = SecretStr("")
+
+    @field_validator("url")
+    @classmethod
+    def _url(cls, value: str) -> str:
+        value = value.rstrip("/")
+        if value and not _APP_URL.fullmatch(value):
+            raise ValueError(
+                "the app's address is https://host, or http://localhost or http://127.0.0.1 "
+                "with a port, without a path; tokens never go out over plain HTTP"
+            )
+        return value
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="ADSPEND_",
@@ -101,6 +125,7 @@ class Settings(BaseSettings):
     archive: Literal["local", "gcs"] = "local"
     bigquery: BigQuerySettings = Field(default_factory=BigQuerySettings)
     gcs: GcsSettings = Field(default_factory=GcsSettings)
+    app: AppSettings = Field(default_factory=AppSettings)
 
     def google_ads_config(self) -> GoogleAdsConfig:
         google = self.google_ads
