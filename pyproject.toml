@@ -60,6 +60,8 @@ dev = [
     # The tests run the fake platforms in process; every adapter and the models are developed here.
     "adspend-platform[fakeads,gcp,transform,web]",
     "coverage[toml]>=7.17.4,<8",
+    # The app's tests sign Google-style identity tokens with a key of their own.
+    "cryptography>=51,<52",
     "django-stubs>=6.1.2,<6.2",
     "hypothesis>=6.170,<7",
     "import-linter>=2.5,<3",
@@ -118,11 +120,13 @@ plugins = ["pydantic.mypy", "mypy_django_plugin.main"]
 files = ["src", "tests"]
 mypy_path = "src"
 explicit_package_bases = true
-# Unannotated upstream: the Google exceptions' constructors, BigQuery's Client.close and the
-# identity token check.
+# Unannotated upstream: the Google exceptions' constructors, BigQuery's Client.close, the
+# identity token check, and the token signing the app's tests use.
 untyped_calls_exclude = [
     "google.api_core.exceptions",
+    "google.auth.crypt",
     "google.auth.exceptions",
+    "google.auth.jwt",
     "google.cloud.bigquery.client",
     "google.oauth2.id_token",
 ]

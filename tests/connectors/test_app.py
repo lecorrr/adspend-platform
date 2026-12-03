@@ -217,3 +217,22 @@ async def test_the_metadata_server_without_a_token_is_an_auth_error(answer: http
 def test_the_wiring_refuses_an_app_without_an_address() -> None:
     with pytest.raises(ConfigError, match="the app's API needs ADSPEND_APP__URL"):
         wiring.app_api(Settings(), cast(Http, None))
+
+
+@pytest.mark.parametrize(
+    ("audience", "token_for"),
+    [("", APP), ("https://adspend.example.com", "https://adspend.example.com")],
+)
+async def test_the_identity_token_is_for_the_audience_set_or_else_the_apps_address(
+    audience: str, token_for: str
+) -> None:
+    def metadata_and_app(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "metadata.google.internal":
+            assert request.url.params["audience"] == token_for
+            return httpx.Response(200, text="eyJ.identity.token")
+        assert request.headers["Authorization"] == "Bearer eyJ.identity.token"
+        return json_response(200, {"budgets": []})
+
+    settings = Settings.model_validate({"app": {"url": APP, "audience": audience}})
+    async with mock_http(metadata_and_app) as http:
+        assert await wiring.app_api(settings, http).budgets() == ()

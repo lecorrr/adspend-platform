@@ -1,16 +1,25 @@
 import json
 from collections.abc import Iterator, Mapping
-from datetime import date
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
 import pytest
 from asgiref.sync import sync_to_async
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat
+from cryptography.x509.oid import NameOID
 from django.core.asgi import get_asgi_application
 from django.db import connections
 from django.test import Client as Browser
 from django.test import override_settings
+from google.auth import crypt
+from google.auth import jwt as google_jwt
 
 from adspend.connectors.app import AppApi, static_token
 from adspend.connectors.http import Http, RetryPolicy
@@ -346,10 +355,102 @@ def test_the_google_check_turns_googles_errors_into_answers(
         auth.verify_google_token("eyJ.x.y", AUDIENCE)
 
 
-def test_the_google_check_returns_the_claims_google_signed(monkeypatch: pytest.MonkeyPatch) -> None:
-    from google.oauth2 import id_token
+# Google's own check, run for real: the tokens are signed with a key of the tests', whose
+# certificate the fetch of Google's certificates serves.
 
-    claims = {"email": JOB, "email_verified": True, "aud": AUDIENCE}
-    monkeypatch.setattr(id_token, "verify_oauth2_token", lambda *_, **__: claims)
+SIGNED_AT = datetime(2026, 12, 3, 4, 0, tzinfo=UTC)
 
-    assert auth.verify_google_token("eyJ.x.y", AUDIENCE) == claims
+
+def _seconds(moment: datetime) -> int:
+    return int(moment.timestamp())
+
+
+@dataclass(frozen=True)
+class SigningKey:
+    signer: crypt.RSASigner
+    certs: bytes
+
+    def token(self, **changes: object) -> str:
+        claims: dict[str, object] = {
+            "iss": "https://accounts.google.com",
+            "aud": AUDIENCE,
+            "sub": "108800000000000000001",
+            "email": JOB,
+            "email_verified": True,
+            "iat": _seconds(SIGNED_AT),
+            "exp": _seconds(SIGNED_AT + timedelta(hours=1)),
+        }
+        token: bytes = google_jwt.encode(self.signer, claims | changes)
+        return token.decode()
+
+
+def _signing_key(key_id: str) -> SigningKey:
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "adspend tests")])
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(1)
+        .not_valid_before(SIGNED_AT - timedelta(days=1))
+        .not_valid_after(SIGNED_AT + timedelta(days=1))
+        .sign(key, hashes.SHA256())
+    )
+    private = key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption())
+    certs = json.dumps({key_id: certificate.public_bytes(Encoding.PEM).decode()})
+    return SigningKey(crypt.RSASigner.from_string(private, key_id), certs.encode())
+
+
+@pytest.fixture(scope="module")
+def signing_key() -> SigningKey:
+    return _signing_key("google-key-1")
+
+
+@pytest.fixture
+def google_serves(monkeypatch: pytest.MonkeyPatch, signing_key: SigningKey) -> SigningKey:
+    """Google's certificates are the test key's, and Google's clock is five minutes past signing."""
+    from google.auth import _helpers
+    from google.auth.transport import requests as google_requests
+
+    def fetch(url: str, method: str = "GET", **_: object) -> SimpleNamespace:
+        assert (url, method) == ("https://www.googleapis.com/oauth2/v1/certs", "GET")
+        return SimpleNamespace(status=200, data=signing_key.certs)
+
+    later = (SIGNED_AT + timedelta(minutes=5)).replace(tzinfo=None)  # google-auth's naive UTC
+    monkeypatch.setattr(google_requests, "Request", lambda: fetch)
+    monkeypatch.setattr(_helpers, "utcnow", lambda: later)
+    return signing_key
+
+
+def test_the_google_check_returns_the_claims_of_a_token_signed_for_this_app(
+    google_serves: SigningKey,
+) -> None:
+    claims = auth.verify_google_token(google_serves.token(), AUDIENCE)
+
+    assert (claims["email"], claims["email_verified"], claims["aud"]) == (JOB, True, AUDIENCE)
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"aud": "https://another-app.example"}, "wrong audience"),
+        ({"iss": "https://accounts.example.com"}, "Wrong issuer"),
+        ({"exp": _seconds(SIGNED_AT + timedelta(minutes=4))}, "Token expired"),
+        ({"iat": _seconds(SIGNED_AT + timedelta(minutes=20))}, "Token used too early"),
+    ],
+)
+def test_the_google_check_refuses_a_token_for_another_app_issuer_or_time(
+    google_serves: SigningKey, changes: dict[str, object], message: str
+) -> None:
+    with pytest.raises(Unauthenticated, match=message):
+        auth.verify_google_token(google_serves.token(**changes), AUDIENCE)
+
+
+def test_the_google_check_refuses_a_token_signed_with_another_key(
+    google_serves: SigningKey,
+) -> None:
+    impostor = _signing_key("google-key-1")  # Google's key id on someone else's key
+
+    with pytest.raises(Unauthenticated, match="Could not verify token signature"):
+        auth.verify_google_token(impostor.token(), AUDIENCE)
