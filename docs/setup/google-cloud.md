@@ -1,9 +1,10 @@
 # Google Cloud
 
-Terraform in [infra/](../../infra) creates everything the daily pipeline needs, and GitHub
-Actions deploys each release to it without a key file. Everything fits the always-free tier,
-and a budget e-mails you when the month's costs reach half of an amount you choose. These steps
-were written in December 2026 for a Linux machine.
+Terraform in [infra/](../../infra) creates everything the daily pipeline and the app need, and
+GitHub Actions deploys each release to them without a key file. Everything fits the always-free
+tier, the app's database included, which runs on Neon's free plan, and a budget e-mails you when
+the month's costs reach half of an amount you choose. These steps were written in December 2026
+for a Linux machine.
 
 ## What gets created
 
@@ -13,9 +14,12 @@ were written in December 2026 for a Linux machine.
 | Cloud Scheduler job `adspend-daily` | Starts it at 06:17 Kyiv time every day. |
 | BigQuery datasets `adspend_landing` and `adspend_analytics` | The landing tables and the models, in the `US` multi-region. |
 | Bucket `<project-id>-adspend-raw` | The raw archive in `us-central1`; objects are deleted after 400 days. |
-| Artifact Registry repository `adspend` | The job's images. Older ones are deleted after a week, except the last two. |
+| Cloud Run service `adspend-web` | The app, with `web = true`: [The app](#8-the-app) below. |
+| Cloud Run job `adspend-web-migrate` | Brings the app's database up to date before each release, with `web = true`. |
+| Artifact Registry repository `adspend` | The job's and the app's images. Older ones are deleted after a week, except the last two of each. |
 | Secrets `adspend-settings` and `adspend-accounts` | The platform tokens and the accounts file for live mode. Terraform creates them empty. |
-| Service accounts `adspend-job`, `adspend-scheduler`, `adspend-deploy` | One identity per task, each with the least it needs; [infra/iam.tf](../../infra/iam.tf) lists every grant. |
+| Secrets `adspend-web-database-url` and `adspend-web-secret-key` | The app's database address and its Django key. Terraform creates them empty. |
+| Service accounts `adspend-job`, `adspend-scheduler`, `adspend-web`, `adspend-deploy` | One identity per task, each with the least it needs; [infra/iam.tf](../../infra/iam.tf) lists every grant. |
 | Workload identity pool `github` | Lets the release workflows of this repository act as `adspend-deploy` for an hour. |
 | Budget | E-mails the billing account's administrators at 50 %, 90 % and 100 % of the monthly amount, and when the month's forecast passes it. |
 
@@ -129,7 +133,7 @@ that change.
 terraform -chdir=infra plan -out=adspend.tfplan
 ```
 
-The plan should end with `Plan: 36 to add, 0 to change, 0 to destroy`.
+The plan should end with `Plan: 42 to add, 0 to change, 0 to destroy`.
 
 ```sh
 terraform -chdir=infra apply adspend.tfplan
@@ -139,7 +143,8 @@ Until the first deploy, the job runs Google's sample image.
 
 ## 6. Deploys from GitHub
 
-The deploy workflow reads six repository variables, which Terraform prints:
+The deploy workflow reads six repository variables, eight once the app runs, which Terraform
+prints:
 
 ```sh
 terraform -chdir=infra output -raw github_variables | gh variable set --env-file - --repo lecorrr/adspend-platform
@@ -151,7 +156,7 @@ provider and the deploy account, and only this repository's release tags can use
 once. Deploy the current release now:
 
 ```sh
-gh workflow run deploy.yml --ref v0.3.0 --repo lecorrr/adspend-platform
+gh workflow run deploy.yml --ref v0.4.0 --repo lecorrr/adspend-platform
 ```
 
 ```sh
@@ -176,6 +181,103 @@ To run the job now rather than at 06:17:
 ```sh
 gcloud run jobs execute adspend-daily --region=us-central1 --wait
 ```
+
+## 8. The app
+
+The app keeps the clients, their ad accounts and budgets, and the pacing alerts. Its database is
+Postgres at [Neon](https://neon.com), whose free plan needs no card: 1 GB of storage and 100
+compute hours a month, with the compute stopped after five minutes without a query. The first
+page after a quiet spell therefore takes a few seconds, while Cloud Run and Neon start.
+
+### The database
+
+1. Sign up at [neon.com](https://neon.com) and create a project named `adspend` with Postgres
+   18, in AWS US East (Ohio), the region nearest to Cloud Run's `us-central1`.
+2. Open the project's **Connect** dialog, switch **Connection pooling** off, and copy the
+   connection string. It starts with `postgresql://` and asks for `sslmode=require`. A direct
+   connection suits the migrations, and the app keeps few connections of its own.
+
+### The secrets
+
+If Terraform has not been applied since this version, apply it first: it adds the app's
+account and its two secrets, empty (`Plan: 6 to add`). Then give the database URL to Secret
+Manager without it reaching the shell's history. `read` waits for you to paste it and press
+Enter, and shows nothing:
+
+```sh
+read -rs DATABASE_URL
+```
+
+```sh
+printf '%s' "$DATABASE_URL" | gcloud secrets versions add adspend-web-database-url --data-file=-
+```
+
+```sh
+unset DATABASE_URL
+```
+
+Django's key is 50 random characters or more, made and stored in one step:
+
+```sh
+python3 -c 'import secrets; print(secrets.token_urlsafe(50), end="")' | gcloud secrets versions add adspend-web-secret-key --data-file=-
+```
+
+### The service
+
+Set `web = true` in `infra/terraform.tfvars`, then plan and apply as in step 5; the plan adds 4:
+the service, the migration job and the deploy account's rights on both. The service reads the
+two secrets when it starts, which is why they come first. Until the next deploy it shows
+Google's sample page.
+
+The deploy workflow needs the two new variables:
+
+```sh
+terraform -chdir=infra output -raw github_variables | gh variable set --env-file - --repo lecorrr/adspend-platform
+```
+
+From now on a release builds both images, runs the migrations with the new one, deploys the app
+and then runs the daily job. If the release tag was pushed before these variables existed, run
+the deploy again:
+
+```sh
+gh workflow run deploy.yml --ref v0.4.0 --repo lecorrr/adspend-platform
+```
+
+### Clients and the first sign-in
+
+Load the clients and budgets the fake platforms know, with the migration job's image:
+
+```sh
+gcloud run jobs execute adspend-web-migrate --region=us-central1 --args=seed_demo --wait
+```
+
+Create your own sign-in from your machine. The two values come straight from Secret Manager into
+this one command, so they are neither typed nor kept:
+
+```sh
+ADSPEND_WEB_DATABASE_URL="$(gcloud secrets versions access latest --secret=adspend-web-database-url)" ADSPEND_WEB_SECRET_KEY="$(gcloud secrets versions access latest --secret=adspend-web-secret-key)" uv run adspend-web createsuperuser
+```
+
+The password needs 15 characters or more. The app's address:
+
+```sh
+terraform -chdir=infra output -raw web_url
+```
+
+### The daily job and the app
+
+Set `clients_from_app = true` in `infra/terraform.tfvars` and apply (`1 to change`): the job now
+takes the clients and budgets from the app and ends each run by sending it the pacing. Run it
+once instead of waiting for 06:17:
+
+```sh
+gcloud run jobs execute adspend-daily --region=us-central1 --wait
+```
+
+The dashboard then shows each client's pacing, and the alerts page any client that is over or
+under its budget's pace. People get their sign-in in the admin, at `/admin/` on the same
+address: a user in one of the groups `Viewers`, `Account managers` or `Leads`, and for leads also
+**Staff status**, which opens the admin.
 
 ## Running locally against the same warehouse
 
@@ -230,11 +332,14 @@ for the alert, which is why it is off by default.
 | BigQuery | 1 TiB of queries and 10 GiB of storage | About 1 GB of queries a day, each table billed at its 10 MB minimum |
 | Cloud Storage | 5 GB in us-central1, us-east1 or us-west1 | A few MB a month |
 | Cloud Scheduler | 3 jobs per billing account | 1 |
-| Secret Manager | 6 active versions and 10,000 accesses | 2 versions in live mode, 2 accesses a day |
-| Artifact Registry | 0.5 GB | Two images of about 260 MB that share most layers; after a dependency update they can pass 0.5 GB by a few cents a month |
+| Cloud Run services | 180,000 vCPU-seconds, 360,000 GiB-seconds and 2 million requests | The app's requests: seconds of CPU a day at 1 vCPU and 512 MiB |
+| Secret Manager | 6 active versions and 10,000 accesses | The app's 2 versions, 2 more in live mode; a few accesses a day |
+| Artifact Registry | 0.5 GB | Two versions of the job's image, about 260 MB that share most layers, and two of the app's, about 50 MB more each; together they can pass 0.5 GB by a few cents a month |
+| Neon (outside Google Cloud) | 1 GB of storage and 100 compute hours per project | A few MB, and minutes of compute a day |
 
 The free tiers of Cloud Run, Cloud Scheduler and Secret Manager are shared by all projects on a
-billing account. Rows reach BigQuery through load jobs, which are free; streaming inserts, which
+billing account. Neon stops the database's compute when a monthly allowance runs out instead of
+charging for it. Rows reach BigQuery through load jobs, which are free; streaming inserts, which
 are not, are never used. The dbt profile refuses any single query over 1 GB.
 
 ## Tearing it down
@@ -253,3 +358,5 @@ terraform -chdir=infra destroy
 
 Google keeps a deleted workload identity pool for 30 days, so applying again within that time
 needs the pool undeleted first: `gcloud iam workload-identity-pools undelete github --location=global`.
+
+The Neon project is deleted in Neon's console, under the project's settings.

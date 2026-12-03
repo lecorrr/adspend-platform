@@ -9,10 +9,10 @@ recent days in a single transaction, so a run can be repeated at any time and co
 arrive late are picked up. dbt models turn the landed days into spend in hryvnias, monthly
 client reports and budget pacing, on a local DuckDB file or on BigQuery.
 
-This is the third milestone of a platform on Google Cloud: it runs there every morning, set up by
-Terraform and deployed from GitHub Actions without key files. A Django app for budgets, billing
-in ERPNext and an assistant with MCP tools are still to come. The [roadmap](#roadmap) says what
-is built and what comes next.
+This is the fourth milestone of a platform on Google Cloud: it runs there every morning, set up
+by Terraform and deployed from GitHub Actions without key files, and a Django app keeps the
+clients, their budgets and the pacing alerts. Billing in ERPNext and an assistant with MCP tools
+are still to come. The [roadmap](#roadmap) says what is built and what comes next.
 
 - Google Ads API v26 (GAQL over the REST search stream), Meta Marketing API v26.0 (campaign
   insights with cursor paging) and TikTok API for Business v1.3 (the integrated report).
@@ -31,9 +31,13 @@ is built and what comes next.
 - dbt models with data tests, unit tests and a check that every micro of spend reaches the
   reports; CI builds them on DuckDB and compiles them for BigQuery.
 - A Cloud Run job, started each morning by Cloud Scheduler, that lands the data and builds the
-  models. Terraform creates it with everything it uses, three service accounts with the least
-  they need, Secret Manager for the tokens and a budget alert; releases deploy through Workload
-  Identity Federation.
+  models. Terraform creates it with everything it uses, a service account per task with the
+  least it needs, Secret Manager for the tokens and a budget alert; releases deploy through
+  Workload Identity Federation.
+- A Django app on Cloud Run, with Postgres at Neon, where account managers keep the clients,
+  their ad accounts and monthly budgets. The daily run takes them from it and sends back each
+  client's pacing; the app opens an alert when a client spends over or under its budget's pace
+  and resolves it when the pace recovers or the month ends.
 - A local fake of all four APIs with deterministic synthetic data, because sandbox ad
   accounts report no metrics. It can inject throttling and server errors.
 - Checks against the real sandboxes and Google Cloud with `make live`.
@@ -42,7 +46,7 @@ is built and what comes next.
 
 ```mermaid
 flowchart LR
-    accounts[accounts.toml] --> ingest
+    setup[Clients and budgets: the app, or two files] --> ingest
     subgraph apis [APIs: real, sandbox or fake]
         google[Google Ads]
         meta[Meta]
@@ -57,19 +61,21 @@ flowchart LR
     ingest --> raw[(Raw archive: disk or Cloud Storage)]
     ingest --> checks{Landing contract}
     checks --> landing[(Landing tables: DuckDB or BigQuery)]
-    budgets[budgets.csv] --> landing
     landing --> dbt[dbt models]
     dbt --> reports[(Reports and pacing)]
+    reports -- pacing through yesterday --> app[The app: snapshots and alerts]
 ```
 
 For each account the ingest service asks the platform for the account's currency and checks
 it against the configuration, fetches the campaign results per day, archives the raw pages,
 checks the rows (this account, inside the window, one currency, each campaign and day once)
 and replaces the window. dbt then converts every day at that day's NBU rate and builds the
-reports. [ARCHITECTURE.md](ARCHITECTURE.md) covers the modules, the landing contract, the
-models, the deployment, the decisions and the threat model.
+reports. With the app, the run starts by asking it for the clients and budgets and ends by
+sending it the pacing through yesterday. [ARCHITECTURE.md](ARCHITECTURE.md) covers the modules,
+the landing contract, the models, the app, the deployment, the decisions and the threat model.
 
-On Google Cloud the same steps run as one command, `adspend daily`, in a Cloud Run job:
+On Google Cloud the same steps run as one command, `adspend daily`, in a Cloud Run job, and the
+app runs as a Cloud Run service:
 
 ```mermaid
 flowchart LR
@@ -77,8 +83,12 @@ flowchart LR
     secrets[(Secret Manager)] -. live mode .-> job
     job --> raw[(Cloud Storage: raw archive)]
     job --> bq[(BigQuery: landing tables, then dbt models)]
+    job -- identity token: clients, budgets, pacing --> web[Cloud Run service: the app]
+    people[Account managers] --> web
+    web --> neon[(Postgres at Neon)]
     release[Release tag on GitHub] -- OIDC, no key --> wif[Workload Identity Federation]
     wif --> registry[(Artifact Registry)]
+    wif -- migrations, then the new revision --> web
     wif -- image by digest --> job
 ```
 
@@ -145,6 +155,44 @@ in `landing_budget` like any other input: `adspend budgets` replaces them as a w
 and `daily` do it on every run. `make transform` builds and tests the models on the warehouse
 `ADSPEND_WAREHOUSE` names; `AS_OF=YYYY-MM-DD` reports as of another day.
 
+## The app
+
+Account managers sign in to the app to keep their clients' budgets and to see each morning who
+spends ahead of or behind the budget's pace.
+
+| Page | Who | What it shows |
+| --- | --- | --- |
+| `/` | everyone with a role | The latest pacing for every client with its open alerts, and active clients the last run did not cover. |
+| `/alerts/` | everyone with a role | Open alerts first, then acknowledged ones, and the last resolved; a client's account manager or a lead acknowledges one with a note. |
+| `/clients/` | everyone with a role | Clients with their account manager, active accounts, this month's budget and latest status. |
+| `/clients/<id>/` | everyone with a role | Ad accounts, budgets from three months back to six ahead, the latest month's pacing day by day, the client's alerts. |
+| `/clients/<id>/budgets/<YYYY-MM>/` | the client's account manager, leads | Sets the month's budget; every change is logged with who made it. |
+| `/admin/` | leads with staff status | Clients and ad accounts; budgets, pacing and alerts read-only. |
+
+There are three roles, as Django groups that every `migrate` keeps up to date: **Viewers** read
+everything, **Account managers** also set budgets and handle alerts for the clients in their care,
+and **Leads** do that for every client and keep the clients and ad accounts. An alert opens
+when a client's pacing is over, under or without a budget, and resolves itself once the newest
+pacing no longer shows it: back on track, changed, without data, or the month ended. Only the
+newest day moves alerts, so a repeated or late run changes nothing.
+
+To run it locally, with Docker for Postgres:
+
+```sh
+make db                # Postgres 18 on 127.0.0.1:5432
+cp .env.example .env   # then set ADSPEND_WEB_SECRET_KEY, as the comment there shows
+make web               # the migrations, the demo clients, then the app on http://127.0.0.1:8000
+```
+
+`uv run adspend-web createsuperuser` makes a sign-in. To have the daily run use this app, give
+`.env` a token of 32 characters or more as `ADSPEND_WEB_API_TOKEN` and the same as
+`ADSPEND_APP__TOKEN`, set `ADSPEND_APP__URL=http://127.0.0.1:8000`, restart the app and run
+`uv run adspend daily`. `make web-up` runs the app in its own image instead, as Cloud Run does.
+
+The job's API is under `/api/v1/`: `GET clients` and `GET budgets` in the files' shape, and `PUT
+pacing/<day>` with the pacing through that day. It accepts a Google identity token from the
+job's service account, or locally the token the app was given; it sets no cookies.
+
 ## Commands
 
 | Command | What it does |
@@ -158,6 +206,9 @@ and `daily` do it on every run. `make transform` builds and tests the models on 
 | `adspend totals` | Rows, days and spend per account in the landing tables. |
 | `adspend fake-ads` | Serves the fake platforms over HTTP. `--failure-rate 0.2` throttles a fifth of the requests. |
 | `adspend auth google-ads` | Signs in to Google once and prints the refresh token for `.env`. |
+| `adspend-web migrate` | Brings the app's database up to date, and the three roles with it. |
+| `adspend-web seed_demo` | Loads the clients, ad accounts and budgets from the two files into the app: `--accounts` and `--budgets`. |
+| `adspend-web createsuperuser` | Makes a sign-in with every permission. Other Django commands work too. |
 
 `ingest`, `fx`, `budgets`, `demo` and `daily` exit with 1 when an account, the rates, the
 budgets or a model failed, and with 2 when the configuration is wrong; the message names the
@@ -204,24 +255,44 @@ Settings come from the environment or `.env` ([.env.example](.env.example) lists
 | `ADSPEND_RETRY_ATTEMPTS` | `5` | Tries per request for transient errors. |
 | `ADSPEND_HTTP_TIMEOUT_S` | `60` | Timeout per request. |
 
+The app reads its own settings, which the pipeline never sees:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `ADSPEND_WEB_SECRET_KEY` |  | Django's key: 50 random characters or more. Required. |
+| `ADSPEND_WEB_DATABASE_URL` |  | `postgresql://user:password@host/name`; the query string passes libpq options such as `sslmode=require`. Required. |
+| `ADSPEND_WEB_ALLOWED_HOSTS` | `localhost,127.0.0.1` | The host names the app answers to. |
+| `ADSPEND_WEB_HTTPS` | `true` | HTTPS-only cookies, HSTS and the redirect to HTTPS. `false` for a local server. |
+| `ADSPEND_WEB_PROXIES` | `0` | How many proxies in front add to `X-Forwarded-For`: 1 on Cloud Run. |
+| `ADSPEND_WEB_API_AUDIENCE` |  | The app's own address, which identity tokens must be issued for. |
+| `ADSPEND_WEB_API_CALLERS` |  | The service accounts whose identity tokens the API accepts, separated by commas. |
+| `ADSPEND_WEB_API_TOKEN` |  | A token of 32 characters or more that a local job may send instead; never set on Cloud Run. |
+| `ADSPEND_WEB_STATIC_MANIFEST` | `true` | Serve the static files collected at build time; `false` serves them from the source. |
+| `ADSPEND_WEB_DEBUG` | `false` | Django's debug pages. Never on a server. |
+
 ## Development
 
 ```sh
-make check        # format, lint, import rules, strict types, tests with branch coverage
+make db           # Postgres for the app's tests, which are skipped without it
+make check        # format, lint, import rules, strict types, missing migrations, tests with coverage
 make transform    # the dbt models with their data and unit tests
 ```
 
-CI also checks the Terraform (`fmt`, `validate`, checkov), audits the dependencies of the
-images, builds the Cloud Run image and runs `adspend daily` in it as far as it gets without
-Google credentials.
+The app's tests find Postgres through `ADSPEND_TEST_DATABASE_URL` in `.env`. CI also checks the
+Terraform (`fmt`, `validate`, checkov), audits the dependencies of the images, runs
+`adspend daily` against the real app under gunicorn, builds the Cloud Run images and runs
+`adspend daily` in the job's image as far as it gets without Google credentials, and starts the
+app's image on a read-only root after its migrations.
 
 The core has no I/O, and import-linter keeps it that way: connectors, storage and the fake
-platforms are adapters, put together only by the layers above them (wiring, loading, the CLI). The tests run every connector
-against the fake platforms in process and against canned answers for the failures the fake
-does not produce; the BigQuery and Cloud Storage adapters run against recording fakes of their
-clients. One test ingests 45 days for all 8 accounts and checks that every micro of spend
-lands. Each rule of the code and of the models was checked by planting a bug and watching a
-test fail. [CONTRIBUTING.md](CONTRIBUTING.md) has the conventions.
+platforms are adapters, put together only by the layers above them (wiring, loading, the CLI).
+The app imports nothing of the pipeline but the core, and the pipeline knows the app only by its
+API. The tests run every connector against the fake platforms in process and against canned
+answers for the failures the fake does not produce; the BigQuery and Cloud Storage adapters run
+against recording fakes of their clients, and the job's client of the app against the app
+itself. One test ingests 45 days for all 8 accounts and checks that every micro of spend lands.
+Each rule of the code, the models and the app was checked by planting a bug and watching a test
+fail. [CONTRIBUTING.md](CONTRIBUTING.md) has the conventions.
 
 ## Roadmap
 
@@ -230,12 +301,13 @@ test fail. [CONTRIBUTING.md](CONTRIBUTING.md) has the conventions.
 | 1 | Connectors, fake platforms, local landing tables, CI | Done in 0.1.0 |
 | 2 | BigQuery and Cloud Storage adapters; dbt models: spend in UAH, client reports, pacing | Done in 0.2.0 |
 | 3 | Terraform for Google Cloud: BigQuery, a Cloud Run job, Scheduler, Secret Manager, budget alerts; deploys without keys | Done in 0.3.0 |
-| 4 | Django app on Cloud Run: clients, budgets, pacing alerts | Next |
-| 5 | Monthly billing in ERPNext from the warehouse | Planned |
+| 4 | Django app on Cloud Run: clients, budgets, pacing alerts | Done in 0.4.0 |
+| 5 | Monthly billing in ERPNext from the warehouse | Next |
 | 6 | An assistant with an MCP server over the warehouse, n8n alerts, evaluations | Planned |
 | 7 | Team standards: decision records, review checklists, runbooks | Planned |
 
-Everything is planned to run within the Google Cloud free tier.
+Everything is planned to run within the Google Cloud free tier, and the app's database within
+Neon's free plan.
 
 ## License
 

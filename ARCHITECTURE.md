@@ -12,11 +12,16 @@
 | `adspend.ingest` | The use case: for each account fetch, archive, check and replace; for each run a report. |
 | `adspend.settings` | Configuration from the environment and `.env`, validated before anything runs. |
 | `adspend.wiring` | The adapters the settings ask for: connectors, landing tables, raw archive, HTTP clients. |
-| `adspend.loading` | The landing steps wired from the settings (accounts, rates, synthetic data), each returning its report. |
+| `adspend.loading` | The landing steps wired from the settings (clients and budgets from the files or the app, accounts, rates, synthetic data) and sending the pacing to the app, each returning its report. |
 | `adspend.transform` | `dbt build`, run from this program's environment against the warehouse in the settings. |
 | `adspend.cli` | The `adspend` command: parses the arguments, runs the steps and prints their reports. |
 | `transform/` | The dbt project: staging views over the landing tables, money in UAH, the fact table, monthly reports and budget pacing, on DuckDB or BigQuery. |
-| `infra/` | Terraform for Google Cloud: the Cloud Run job and its schedule, the datasets and the bucket, the secrets, the three service accounts, the GitHub identity provider and the budget. |
+| `adspend.web` | The app, a Django project: its settings, validated like the pipeline's (`config.py`), the Argon2id hasher and the URLs. |
+| `adspend.web.clients` | Clients, ad accounts and monthly budgets, checked by the core's rules and by database constraints; the roles and who may manage which client. |
+| `adspend.web.pacing` | The daily pacing snapshots and the alerts, and the rules that open, resolve and acknowledge them. |
+| `adspend.web.api` | The job's API: the clients and budgets out, a day's pacing in, and who may call it. |
+| `adspend.web.pages` | The signed-in pages: the dashboard, the alerts, the clients and the budget form. |
+| `infra/` | Terraform for Google Cloud: the Cloud Run job and its schedule, the app's service and migration job, the datasets and the bucket, the secrets, the four service accounts, the GitHub identity provider and the budget. |
 
 import-linter enforces the layers on every check:
 
@@ -35,10 +40,24 @@ the core imports nothing that does I/O (httpx, duckdb, fastapi, uvicorn, pydanti
 and the connectors and the service cannot import the fake platforms, so production code never
 depends on test doubles.
 
+The app is a second program over the same core, with rules of its own:
+
+```
+adspend.web.api | adspend.web.pages
+adspend.web.pacing
+adspend.web.clients
+adspend.core
+```
+
+The app imports nothing of the pipeline but `adspend.core`, and nothing of the pipeline imports
+the app or Django; the two meet only in the HTTP API, whose documents are the core's pydantic
+models on both sides.
+
 ## Flow of a run
 
-1. The CLI reads the settings and the accounts file. Any problem stops the run here, with
-   the file or variable named.
+1. The CLI reads the settings and the accounts file, or with `ADSPEND_APP__URL` asks the app
+   for the clients and their active accounts. Either is checked by the same rules, and any
+   problem stops the run here, with the file, the variable or the app's answer named.
 2. Each account gets its window: its lookback ending today in the account's time zone, or
    the days given on the command line. Up to `ADSPEND_CONCURRENCY` accounts run at once;
    the requests within one account run one after another.
@@ -52,8 +71,8 @@ depends on test doubles.
 6. The rows are checked: this account, inside the window, the account's currency, each
    campaign and day once. Then the window is deleted and inserted in one transaction.
 7. The run prints one line per account and exits with 1 if any account failed.
-8. The budgets, read from `ADSPEND_BUDGETS_FILE` and checked before anything lands, replace the
-   ones in `landing_budget` as a whole, in one transaction.
+8. The budgets, read from `ADSPEND_BUDGETS_FILE` or the app and checked before anything lands,
+   replace the ones in `landing_budget` as a whole, in one transaction.
 9. `make transform` runs dbt on the same warehouse: source tests, the staging views, the
    conversion at each day's NBU rate, the fact table and the reports, each followed by its
    tests. A failed test stops what depends on it.
@@ -62,8 +81,10 @@ depends on test doubles.
 dbt and the project are there and reads the accounts and the budgets, lands the data (in
 synthetic mode 120 days from the fake platforms in process; in live mode the rates and every
 account's lookback) and the budgets, then runs `dbt build` as of the same Kyiv day, passing dbt
-the warehouse settings even when they came from a file. Each step runs even when the one before
-it failed, and the exit status says whether anything did.
+the warehouse settings even when they came from a file. With the app, it then reads
+`client_pacing` back from the warehouse, refuses it unless it runs through yesterday, and sends it
+to the app. Each step runs even when the one before it failed, except that pacing from models that
+failed is not sent, and the exit status says whether anything did.
 
 ## The landing contract
 
@@ -117,6 +138,60 @@ flowchart LR
   can neither drop nor duplicate a row. dbt unit tests pin the conversion, the metrics and the
   pacing with hand-made inputs.
 
+## The app
+
+```mermaid
+flowchart LR
+    job[adspend daily] -- GET clients, budgets --> api[API]
+    job -- PUT pacing/day --> api
+    api --> receive[receive_pacing]
+    receive --> snapshots[(Pacing snapshots)]
+    receive --> alerts[(Alerts)]
+    people[Account managers] --> pages[Pages]
+    pages --> clients[(Clients, accounts, budgets)]
+    pages --> alerts
+    clients --> api
+```
+
+| Endpoint | Body | Answers |
+| --- | --- | --- |
+| `GET /api/v1/clients` | | The active clients with their active ad accounts, in the accounts file's shape. 409 while none has an active account. |
+| `GET /api/v1/budgets` | | The active clients' budgets, in the budgets file's shape. |
+| `PUT /api/v1/pacing/<YYYY-MM-DD>` | The pacing rows through that day | The clients stored, the ones the app does not know, and the alerts opened, resolved and still open. 400 for rows that break the core's rules, repeat a client or belong to another day. |
+
+Every endpoint answers 401 without a credential the app can check, 403 for a caller that may
+not use the API, and 503 when Google's signing keys cannot be fetched, which the job retries.
+
+**Alerts.** A day's pacing replaces that day's snapshots. Then, only if no later day is stored,
+every active alert is compared with the client's new row: one that still holds is kept and
+updated, one that does not is resolved with its reason (the month ended, no data, back on track,
+or changed). A client that is over, under or without a budget and has no active alert of that
+kind for that month gets one. A partial unique index allows one active alert per client, month
+and kind, and an advisory lock lets one evaluation run at a time. Inactive clients keep their
+snapshots but raise nothing. Acknowledging an alert records who, when and a note; it still
+resolves itself.
+
+**Roles.** Three Django groups, set to exactly their permissions after every `migrate`:
+
+| Group | May |
+| --- | --- |
+| Viewers | read clients, accounts, budgets, pacing and alerts |
+| Account managers | that, and set budgets and acknowledge alerts for the clients whose account manager they are |
+| Leads | that for every client, and add and change clients and ad accounts in the admin, which also needs staff status |
+
+Every page but the sign-in and `/healthz` needs a sign-in and a permission. Whether a user may
+change a given client is decided in one function, `can_manage`, that the views call, so a second
+way in cannot skip it.
+
+**Data rules.** A client, an ad account or a budget is checked in its model's `clean()` by the
+core's pydantic models, the same rules the files pass, so the form shows the message: account
+ids are normalized as each platform writes them, and conversions are checked per platform. The
+rules that need no platform knowledge are also named database constraints, for anything that
+skips the form: a client id of the right form, one account per platform and id, a known
+platform, a currency code, a lookback of 1 to 90 days, conversions that name something to count
+and none set on Google Ads, which counts its own, one budget per client and month, on the first
+of the month and never negative.
+
 ## Deployment
 
 ```mermaid
@@ -131,10 +206,16 @@ flowchart LR
         secrets[(Secret Manager)] -. live mode .-> job
         job --> bq[(BigQuery)]
         job --> raw[(Cloud Storage)]
+        job -- identity token --> web[Cloud Run service: the app]
+        secrets --> web
+        migrate[Migration job] --> neon
         budget[Budget] -. e-mail .-> admins[Billing admins]
     end
+    web --> neon[(Postgres at Neon)]
     workflow -- OIDC token --> wif
     wif -- an hour as adspend-deploy --> registry
+    wif -- new image: migrations first --> migrate
+    wif -- then the new revision --> web
     wif -- image by digest, one run --> job
 ```
 
@@ -142,7 +223,8 @@ flowchart LR
 | --- | --- | --- |
 | `adspend-job` | run queries; read and write tables; add objects; read the two secrets in live mode | the project for queries; each dataset, the bucket and each secret otherwise |
 | `adspend-scheduler` | start the job | the job |
-| `adspend-deploy` | push images; update and run the job; act as `adspend-job` | the image registry, the job and that account |
+| `adspend-web` | read the app's two secrets: the database URL and Django's key | each secret |
+| `adspend-deploy` | push images; update and run the daily job and the migration job; update the app; act as `adspend-job` and `adspend-web` | the image registry, the two jobs, the service and those accounts |
 | GitHub release workflows | act as `adspend-deploy` | that account, through the provider's condition on owner id, repository id and tag |
 
 - The job runs the release's image by digest, as user 10001, with the dbt project read-only
@@ -151,6 +233,13 @@ flowchart LR
 - Terraform creates the job with Google's sample image and then ignores the image; the
   deploy workflow points the job at each release and runs it once, so a broken release fails
   its workflow.
+- The app runs as `adspend-web`, as user 10001 under gunicorn, with the static files collected
+  into the image. It scales from zero to two instances of 1 vCPU and 512 MiB, billed per request.
+  Its invoker check is off, because Django signs people in and the API checks identity tokens
+  itself; the job needs no role on the service.
+- A release migrates first: the deploy points the migration job at the new image and runs it,
+  then deploys the service, whose new revision must start before traffic moves to it, then runs
+  the daily job. A failed migration stops the release with the app untouched.
 - The state is in a versioned bucket made by hand, and the provider is pinned by the committed
   lock file. CI runs `terraform fmt`, `validate` and checkov; the first apply happens on a real
   project.
@@ -183,6 +272,11 @@ flowchart LR
   job, inside its free tier, better than a service. Terraform owns the infrastructure and the
   release workflow the image; GitHub proves itself through OIDC, so no key exists to leak.
   [ADR 4](docs/adr/0004-cloud-run-job-terraform-keyless-deploys.md) has the reasons.
+- **A Django app on Neon, reached over HTTP.** The app owns the clients and budgets, the
+  warehouse owns the spend, and the job carries each to the other through a small API that
+  checks Google identity tokens, so no secret is shared. Postgres runs on Neon's free plan rather
+  than Cloud SQL, which bills an instance all month.
+  [ADR 5](docs/adr/0005-django-app-on-neon-and-the-job-api.md) has the reasons.
 
 ## Errors and retries
 
@@ -200,7 +294,8 @@ Anything else is a bug and stops the run with a traceback.
 ## Threat model
 
 What we protect: the platform credentials (each can read every client's ad data, and a
-Meta or Google token can do more than read if its scopes allow), and the clients' spend.
+Meta or Google token can do more than read if its scopes allow), the clients' spend and budgets,
+and the staff's sign-ins to the app.
 
 - **Credentials** live only in `.env` or the environment, and in the cloud in Secret Manager,
   mounted into the job as a file; their values never pass through Terraform or its state.
@@ -229,6 +324,24 @@ Meta or Google token can do more than read if its scopes allow), and the clients
   the job can add objects to the archive but not replace or delete them.
 - **The bill:** a budget alert counts costs before credits, and the dbt profile caps each query
   at 1 GB; cleanup policies bound the images and the raw archive.
+- **The app's sign-in:** Django's own, with passwords hashed by Argon2id (19 MiB, 2 passes),
+  at least 15 characters and not a common one, as NIST SP 800-63B-4 asks. Five failures for one
+  username from one address lock that pair out for 15 minutes; the address is taken from the
+  right of `X-Forwarded-For`, past exactly the proxies configured, so a client cannot choose it.
+  Sessions last 12 hours; cookies are HTTPS-only, and the CSRF cookie is not readable by scripts.
+- **The app's pages:** deny by default: every page but the sign-in and `/healthz` needs a
+  sign-in and a permission, and every change to a client's budgets or alerts passes `can_manage`. Budget changes are logged with
+  their author. Forms are CSRF-protected, templates escape everything, and the responses carry
+  a Content Security Policy without inline scripts, HSTS, `X-Frame-Options: DENY`,
+  `X-Content-Type-Options: nosniff` and `Referrer-Policy: same-origin`. Debug pages are off unless a variable turns them on.
+- **The app's API** sets no cookies and has no CSRF exemption to abuse: it accepts only a Google
+  identity token, checked for Google's signature, the app's own address as audience and a
+  verified e-mail from its list of callers, or locally a static token of 32 characters or more,
+  compared in constant time and never set on Cloud Run. Its input is parsed by the core's
+  models, and a day's pacing must match the day in the URL.
+- **The app's secrets:** the database URL and Django's key live in Secret Manager, readable only
+  by `adspend-web`, and reach the service as environment variables when an instance starts. The
+  connection to Neon requires TLS.
 - **Supply chain:** dependencies install from `uv.lock`, the Terraform provider from its lock
   file, CI actions are pinned to commit SHAs, `pip-audit` checks everything the images install,
   and checkov checks the Terraform and the workflows on every push.
@@ -245,6 +358,12 @@ Meta or Google token can do more than read if its scopes allow), and the clients
   and a dispatch for any macro whose SQL differs; nothing else changes.
 - **A new report:** a model under `transform/models/marts` built from `fct_campaign_days`,
   its tests in `_marts.yml`, and a unit test for any logic beyond a sum.
+- **A new page:** a view in `adspend.web.pages` with `login_required` and a permission, a
+  `can_manage` check before any change to a client, and tests for a visitor who is not signed
+  in, a user without the permission and a manager of another client.
+- **A new field on a client, account or budget:** the field and its rule in the core's model,
+  the Django field with a named constraint, a migration, and a test that breaks the constraint
+  in the database.
 
 ## Operations
 
@@ -266,3 +385,12 @@ Meta or Google token can do more than read if its scopes allow), and the clients
   --image=<registry>/adspend@<digest>`.
 - A new token: add a secret version and destroy the old one (docs/setup/google-cloud.md, Live
   mode). The next run reads the latest version.
+- The app's logs are the service's (Cloud Run, Services, `adspend-web`), gunicorn's access log
+  included. `/healthz` answers without touching the database.
+- Rolling the app back: send the traffic to the previous revision, `gcloud run services
+  update-traffic adspend-web --region=us-central1 --to-revisions=<revision>=100`. Migrations are
+  not undone; they only added what the old revision ignores. The next release moves the traffic
+  to its own revision again.
+- A new database password or Django key: add a secret version, then deploy a new revision
+  (`gcloud run services update adspend-web --region=us-central1`) so instances read it. A new
+  Django key signs everyone out.

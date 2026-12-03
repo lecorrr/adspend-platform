@@ -44,7 +44,7 @@ check:
 	uv run ruff check .
 	uv run lint-imports
 	uv run mypy
-	DJANGO_SETTINGS_MODULE=tests.web.settings uv run python -m adspend.web.manage \
+	DJANGO_SETTINGS_MODULE=tests.web.settings $(RUN) python -m adspend.web.manage \
 		makemigrations --check --dry-run
 	$(RUN) coverage run -m pytest
 	uv run coverage report

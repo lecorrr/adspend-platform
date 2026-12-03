@@ -3,7 +3,7 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 uses [semantic versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.4.0] - 2026-12-03
 
 ### Added
 
@@ -26,6 +26,19 @@ uses [semantic versioning](https://semver.org/).
 - Sign-in protections: Argon2id at OWASP's minimum cost, passwords of 15 characters or more
   that are not common, a 15-minute lockout after five failures per username and address,
   HTTPS-only cookies, HSTS and a Content Security Policy.
+- Terraform for the app, behind `web = true`: a Cloud Run service that scales to zero, a job
+  that migrates its database, and the `adspend-web` account, which may read the app's two
+  secrets and nothing else. `clients_from_app = true` points the daily job at the app.
+- The deploy workflow builds the app's image as well, runs its migrations with it and deploys
+  the app before it updates and runs the daily job; the app's steps wait for their variables.
+- A `web` target in the Dockerfile: gunicorn as user 10001, with the static files collected
+  when the image is built. Compose runs Postgres 18 and the app in its image under the `app`
+  profile, and `make db`, `make web` and `make web-up` start them.
+- CI runs the app's tests against Postgres 18, the daily run against the real app under
+  gunicorn, and the app's image on a read-only root after its migrations; the dependency audit
+  covers the app.
+- Decision record 5, and the app in the Google Cloud guide: the database at Neon, the secrets,
+  the rollout and what it costs.
 
 ### Changed
 
@@ -34,6 +47,8 @@ uses [semantic versioning](https://semver.org/).
 - `cli.py` only parses arguments and prints reports; the wiring, the landing steps and the dbt
   runner moved to their own modules.
 - An account's id and its conversions are checked field by field, so an error names the field.
+- `make check` also fails when a model changed without a migration, and `make check` and `make
+  test` read `.env`, where `ADSPEND_TEST_DATABASE_URL` points the app's tests at Postgres.
 
 ### Fixed
 
@@ -121,6 +136,7 @@ uses [semantic versioning](https://semver.org/).
 - A Docker image and a Compose stack, and CI with lint, import rules, strict types, tests,
   branch coverage, a dependency audit and a Docker run.
 
+[0.4.0]: https://github.com/lecorrr/adspend-platform/releases/tag/v0.4.0
 [0.3.0]: https://github.com/lecorrr/adspend-platform/releases/tag/v0.3.0
 [0.2.0]: https://github.com/lecorrr/adspend-platform/releases/tag/v0.2.0
 [0.1.0]: https://github.com/lecorrr/adspend-platform/releases/tag/v0.1.0

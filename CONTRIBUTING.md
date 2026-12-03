@@ -3,10 +3,15 @@
 ## Setup
 
 ```sh
-make install      # uv sync --locked: the project, the dev tools and the fake platforms
+make install      # uv sync --locked: the project, the dev tools, the fake platforms and the app
+make db           # Postgres 18 in Docker, for the app and its tests
 make check        # what CI runs; it has to pass before a change is merged
 make demo         # synthetic data, then the models
 ```
+
+Copy `.env.example` to `.env` and set `ADSPEND_WEB_SECRET_KEY`; `ADSPEND_TEST_DATABASE_URL`
+there already points the app's tests at `make db`. Without it they are skipped, and in CI that is
+an error.
 
 ## Changes
 
@@ -30,6 +35,24 @@ make demo         # synthetic data, then the models
   on. Anything else is a bug and should crash.
 - The schema changes only through a new migration in `storage/duckdb_landing.py`; an
   applied migration is never edited.
+
+## The app
+
+- The app imports the pipeline's core and nothing else of it, and the pipeline never imports
+  the app or Django; import-linter fails the check otherwise. What they share goes into
+  `adspend.core` as a pydantic model that both sides parse with.
+- A rule of a model lives in the core's model, checked in `clean()`, and where it needs no
+  platform knowledge also in a named database constraint, with a test that breaks the constraint
+  in the database.
+- Schema changes are migrations made with `adspend-web makemigrations`; `make check` fails when
+  a model changed without one, and an applied migration is never edited. The deploy migrates
+  before the new revision serves, so a migration only adds what the running release does not
+  use yet; a column or table is removed one release after the code stops using it.
+- Every view needs `login_required` and a permission, and every change to a client goes through
+  `can_manage`. Its tests cover a visitor who is not signed in, a user without the permission and
+  the manager of another client, besides the happy path.
+- A list page has a test that adds rows and expects no more queries than before, so a missing
+  `select_related` shows up.
 
 ## Models
 
@@ -58,6 +81,9 @@ make demo         # synthetic data, then the models
   canned answers for failures the fake does not produce (`mock_http`). Tests never call a
   real API, never sleep and never depend on the clock: `Sleeps` and `Clock` stand in.
 - Checks that call real sandboxes are marked `live` and run only with `make live`.
+- The app's tests run against real Postgres through pytest-django, which creates a `test_`
+  database next to the one `ADSPEND_TEST_DATABASE_URL` names. The job's client of the app is
+  tested against the app itself, through Django's ASGI handler.
 - Each test runs in its own temporary directory without any `ADSPEND_` variable, so a local
   `.env` cannot change the result.
 
