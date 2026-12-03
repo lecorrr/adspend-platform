@@ -2,60 +2,38 @@
 daily run that lands the data and builds the models."""
 
 import argparse
-import json
 import logging
-import os
-import shutil
-import subprocess
 import sys
 import webbrowser
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from contextlib import closing
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
 import anyio
-import httpx
 
-from adspend import __version__
-from adspend.connectors.google_ads import GoogleAdsSource
+from adspend import __version__, loading, transform, wiring
 from adspend.connectors.google_oauth import CallbackServer, authorization_request, exchange_code
-from adspend.connectors.http import Http, RetryPolicy
-from adspend.connectors.meta import MetaSource
-from adspend.connectors.nbu import NbuRates
-from adspend.connectors.tiktok import TikTokSource
-from adspend.core.accounts import all_accounts, parse_accounts
+from adspend.core.accounts import all_accounts
 from adspend.core.dates import DateWindow, local_today, trailing_window
 from adspend.core.errors import AdspendError, ConfigError
 from adspend.core.landing import check_account
 from adspend.core.models import AdAccount, Client, Run
 from adspend.core.money import from_micros
 from adspend.core.platforms import Platform
-from adspend.core.ports import CampaignSource, LandingSink, RawArchive
 from adspend.ingest import (
     FxResult,
     IngestReport,
     WindowFor,
-    ingest_accounts,
-    ingest_fx,
     lookback_windows,
     trailing_windows,
 )
 from adspend.settings import Settings, load_settings
-from adspend.storage.duckdb_landing import DuckDBLanding
-from adspend.storage.raw_archive import LocalRawArchive
 
 log = logging.getLogger("adspend")
 
-# Rates are kept for these on top of the accounts' own currencies, for reporting.
-_REPORTING_CURRENCIES = frozenset({"UAH", "USD", "EUR"})
 _SIGN_IN_TIMEOUT_S = 300
-_FAKEADS_EXTRA = "the fake platforms need their extra: uv sync --extra fakeads"
-_TRANSFORM_EXTRA = (
-    "building the models needs dbt: uv sync --extra transform for DuckDB, "
-    "or --extra transform-bigquery for BigQuery"
-)
 _FX_DEFAULT_DAYS = 7
 _SEED = 42
 # The agency's calendar day: what "today" means for the demo, the daily run and the reports.
@@ -160,8 +138,8 @@ def _fake_ads(args: argparse.Namespace, settings: Settings) -> int:
         from adspend.fakeads import Failures, create_app
         from adspend.synthetic import SyntheticAds
     except ImportError as e:
-        raise ConfigError(_FAKEADS_EXTRA) from e
-    clients = _clients(settings)
+        raise ConfigError(loading.FAKEADS_EXTRA) from e
+    clients = wiring.clients(settings)
     as_of: date | None = args.as_of
     app = create_app(
         SyntheticAds(clients, seed=args.seed),
@@ -179,11 +157,14 @@ def _fake_ads(args: argparse.Namespace, settings: Settings) -> int:
 
 
 def _ingest(args: argparse.Namespace, settings: Settings) -> int:
-    accounts = _selected(_clients(settings), args.platform, args.client)
+    accounts = _selected(wiring.clients(settings), args.platform, args.client)
     if not accounts:
         raise ConfigError("no account matches the --platform and --client filters")
     run = Run.start()
-    return _load(settings, run, accounts, _window_for(args, run), _http_client)
+    report = loading.load_accounts(
+        settings, run, accounts, _window_for(args, run), wiring.http_client
+    )
+    return _print_accounts(report, settings)
 
 
 def _fx(args: argparse.Namespace, settings: Settings) -> int:
@@ -192,13 +173,16 @@ def _fx(args: argparse.Namespace, settings: Settings) -> int:
     window = _fixed_window(args) or trailing_window(
         local_today(run.started_at, "Europe/Kyiv"), args.days or _FX_DEFAULT_DAYS
     )
-    return _load_fx(settings, run, window, _currencies(_clients(settings)), _http_client)
+    wanted = loading.currencies(wiring.clients(settings))
+    return _print_fx(loading.load_fx(settings, run, window, wanted, wiring.http_client), wanted)
 
 
 def _demo(args: argparse.Namespace, settings: Settings) -> int:
     run = Run.start()
     as_of: date = args.as_of or local_today(run.started_at, _AGENCY_TIMEZONE)
-    return _land_synthetic(settings, run, as_of, args.days, args.seed)
+    clients = wiring.clients(settings)
+    landed = loading.land_synthetic(settings, run, clients, as_of, args.days, args.seed)
+    return _print_landed(landed, clients, settings)
 
 
 def _daily(args: argparse.Namespace, settings: Settings) -> int:
@@ -210,169 +194,66 @@ def _daily(args: argparse.Namespace, settings: Settings) -> int:
     run = Run.start()
     as_of = local_today(run.started_at, _AGENCY_TIMEZONE)
     # Checked before anything lands: a job without dbt or its project is a broken deployment.
-    build = _dbt_build(settings, as_of)
+    build = transform.build_command(settings, as_of)
+    clients = wiring.clients(settings)
     if settings.mode == "synthetic":
-        landed = _land_synthetic(settings, run, as_of, _DAILY_SYNTHETIC_DAYS, _SEED)
+        synthetic = loading.land_synthetic(
+            settings, run, clients, as_of, _DAILY_SYNTHETIC_DAYS, _SEED
+        )
+        landed = _print_landed(synthetic, clients, settings)
     else:
-        clients = _clients(settings)
+        wanted = loading.currencies(clients)
         rates = trailing_window(as_of, _FX_DEFAULT_DAYS)
-        rated = _load_fx(settings, run, rates, _currencies(clients), _http_client)
-        ingested = _load(settings, run, all_accounts(clients), lookback_windows(run), _http_client)
-        landed = max(rated, ingested)
-    built = _run_dbt(build, settings)
+        rated = _print_fx(loading.load_fx(settings, run, rates, wanted, wiring.http_client), wanted)
+        report = loading.load_accounts(
+            settings, run, all_accounts(clients), lookback_windows(run), wiring.http_client
+        )
+        landed = max(rated, _print_accounts(report, settings))
+    built = transform.run(build, settings)
     print(f"daily run {run.id} as of {as_of}: landing {_outcome(landed)}, models {_outcome(built)}")
     return max(landed, built)
 
 
-def _land_synthetic(settings: Settings, run: Run, as_of: date, days: int, seed: int) -> int:
-    """Every account's synthetic results and the exchange rates, from the fake platforms run in
-    process: no server and no credentials."""
-    try:
-        from adspend.fakeads import create_app
-        from adspend.synthetic import SyntheticAds
-    except ImportError as e:
-        raise ConfigError(_FAKEADS_EXTRA) from e
-    clients = _clients(settings)
-    window = trailing_window(as_of, days)
-    app = create_app(SyntheticAds(clients, seed=seed), as_of=lambda: as_of)
-    fake = settings.model_copy(update={"mode": "synthetic", "fake_ads_url": "http://fake-ads"})
-
-    def in_process(settings: Settings) -> httpx.AsyncClient:
-        return httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app), timeout=settings.http_timeout_s
-        )
-
-    landed = _load(fake, run, all_accounts(clients), lambda _: window, in_process)
-    rated = _load_fx(fake, run, window, _currencies(clients), in_process)
-    return max(landed, rated)
+def _print_accounts(report: IngestReport, settings: Settings) -> int:
+    for result in report.results:
+        status = "ok  " if result.ok else "FAIL"
+        detail = f"{result.rows} rows" if result.ok else result.error
+        print(f"{status} {result.account!s:<34} {result.window}  {detail}")
+    loaded = len(report.results) - len(report.failed)
+    print(
+        f"run {report.run.id}: {loaded} of {len(report.results)} "
+        f"accounts loaded into {wiring.landing_name(settings)}"
+    )
+    return 1 if report.failed else 0
 
 
-def _dbt_build(settings: Settings, as_of: date) -> list[str]:
-    """The `dbt build` command for the project in ADSPEND_TRANSFORM_DIR as of the given day. dbt
-    comes from this program's own environment, so its adapters are the ones installed with it."""
-    project = settings.transform_dir
-    if not (project / "dbt_project.yml").is_file():
-        raise ConfigError(f"no dbt project in {project}; set ADSPEND_TRANSFORM_DIR")
-    dbt = shutil.which("dbt", path=str(_venv_bin()))
-    if dbt is None:
-        raise ConfigError(_TRANSFORM_EXTRA)
-    return [
-        dbt,
-        "build",
-        "--project-dir",
-        str(project),
-        "--profiles-dir",
-        str(project),
-        "--vars",
-        json.dumps({"as_of": as_of.isoformat()}),
-    ]
+def _print_fx(result: FxResult, wanted: frozenset[str]) -> int:
+    if result.error:
+        print(f"FAIL exchange rates {result.window}: {result.error}")
+        return 1
+    print(
+        f"ok   exchange rates {result.window}: {result.rows} rows for {', '.join(sorted(wanted))}"
+    )
+    return 0
 
 
-def _run_dbt(command: list[str], settings: Settings) -> int:
-    """0 when every model and test passed, otherwise 1; dbt's own output says what failed."""
-    # dbt writes to the same output; what this process printed so far goes first.
-    sys.stdout.flush()
-    # A fixed command from this environment, no shell.
-    built = subprocess.run(command, env=_dbt_environment(settings), check=False)  # noqa: S603
-    return 0 if built.returncode == 0 else 1
-
-
-def _dbt_environment(settings: Settings) -> dict[str, str]:
-    """The environment with what transform/profiles.yml and the sources read, taken from these
-    settings: dbt reads only the environment, and these may have come from a settings file."""
-    bigquery = settings.bigquery
-    warehouse = {
-        "ADSPEND_WAREHOUSE": settings.warehouse,
-        "ADSPEND_DATA_DIR": str(settings.data_dir),
-        "ADSPEND_BIGQUERY__LOCATION": bigquery.location,
-        "ADSPEND_BIGQUERY__LANDING_DATASET": bigquery.landing_dataset,
-        "ADSPEND_BIGQUERY__ANALYTICS_DATASET": bigquery.analytics_dataset,
-    }
-    if bigquery.project:
-        warehouse["ADSPEND_BIGQUERY__PROJECT"] = bigquery.project
-    return {**os.environ, **warehouse}
-
-
-def _venv_bin() -> Path:
-    """Where this interpreter's environment keeps its commands; an extra puts dbt there."""
-    return Path(sys.executable).parent
+def _print_landed(landed: loading.Landed, clients: tuple[Client, ...], settings: Settings) -> int:
+    accounts = _print_accounts(landed.accounts, settings)
+    return max(accounts, _print_fx(landed.fx, loading.currencies(clients)))
 
 
 def _outcome(code: int) -> str:
     return "ok" if code == 0 else "FAILED"
 
 
-type HttpClientFor = Callable[[Settings], httpx.AsyncClient]
-
-
-def _load(
-    settings: Settings,
-    run: Run,
-    accounts: Sequence[AdAccount],
-    window_for: WindowFor,
-    http_client: HttpClientFor,
-) -> int:
-    async def go(sink: LandingSink, archive: RawArchive) -> IngestReport:
-        async with http_client(settings) as client:
-            sources = build_sources(
-                settings, _http(settings, client), {a.platform for a in accounts}
-            )
-            return await ingest_accounts(
-                run,
-                accounts,
-                sources,
-                archive,
-                sink,
-                window_for,
-                concurrency=settings.concurrency,
-            )
-
-    with closing(_landing(settings)) as sink:
-        report = anyio.run(go, sink, _archive(settings))
-    for result in report.results:
-        status = "ok  " if result.ok else "FAIL"
-        detail = f"{result.rows} rows" if result.ok else result.error
-        print(f"{status} {result.account!s:<34} {result.window}  {detail}")
-    print(
-        f"run {run.id}: {len(report.results) - len(report.failed)} of {len(report.results)} "
-        f"accounts loaded into {_landing_name(settings)}"
-    )
-    return 1 if report.failed else 0
-
-
-def _load_fx(
-    settings: Settings,
-    run: Run,
-    window: DateWindow,
-    currencies: frozenset[str],
-    http_client: HttpClientFor,
-) -> int:
-    async def go(sink: LandingSink, archive: RawArchive) -> FxResult:
-        async with http_client(settings) as client:
-            source = NbuRates(settings.nbu_config(), _http(settings, client))
-            return await ingest_fx(run, source, archive, sink, window, currencies)
-
-    with closing(_landing(settings)) as sink:
-        result = anyio.run(go, sink, _archive(settings))
-    if result.error:
-        print(f"FAIL exchange rates {window}: {result.error}")
-        return 1
-    print(f"ok   exchange rates {window}: {result.rows} rows for {', '.join(sorted(currencies))}")
-    return 0
-
-
-def _currencies(clients: tuple[Client, ...]) -> frozenset[str]:
-    return frozenset(a.currency for a in all_accounts(clients)) | _REPORTING_CURRENCIES
-
-
 def _accounts(args: argparse.Namespace, settings: Settings) -> int:
-    accounts = all_accounts(_clients(settings))
+    accounts = all_accounts(wiring.clients(settings))
 
     async def go() -> int:
         problems = 0
-        async with _http_client(settings) as client:
-            sources = build_sources(
-                settings, _http(settings, client), {a.platform for a in accounts}
+        async with wiring.http_client(settings) as client:
+            sources = wiring.build_sources(
+                settings, wiring.http(settings, client), {a.platform for a in accounts}
             )
             for account in accounts:
                 try:
@@ -395,7 +276,7 @@ def _totals(args: argparse.Namespace, settings: Settings) -> int:
     path = settings.data_dir / "landing.duckdb"
     if settings.warehouse == "duckdb" and not path.exists():
         raise ConfigError(f"nothing landed yet: {path} does not exist; run `adspend ingest` first")
-    with closing(_landing(settings)) as landing:
+    with closing(wiring.landing(settings)) as landing:
         totals = landing.totals()
     for t in totals:
         spend = from_micros(t.spend_micros).quantize(Decimal("0.01"))
@@ -423,7 +304,7 @@ def _auth(args: argparse.Namespace, settings: Settings) -> int:
     code = server.wait_for_code(request, timeout_s=_SIGN_IN_TIMEOUT_S)
 
     async def go() -> str:
-        async with _http_client(settings) as client:
+        async with wiring.http_client(settings) as client:
             return await exchange_code(
                 client, google.token_url, google.client_id, secret, request, code
             )
@@ -432,15 +313,6 @@ def _auth(args: argparse.Namespace, settings: Settings) -> int:
     print("\nAdd this line to .env (it is a secret; do not commit or share it):")
     print(f"ADSPEND_GOOGLE_ADS__REFRESH_TOKEN={refresh_token}")
     return 0
-
-
-def _clients(settings: Settings) -> tuple[Client, ...]:
-    path = settings.accounts_file
-    try:
-        text = path.read_text(encoding="utf-8")
-    except OSError as e:
-        raise ConfigError(f"cannot read the accounts file {path}: {e.strerror}") from e
-    return parse_accounts(text, source=str(path))
 
 
 def _selected(
@@ -480,80 +352,6 @@ def _fixed_window(args: argparse.Namespace) -> DateWindow | None:
         return DateWindow(args.since, args.until)
     except ValueError as e:
         raise ConfigError(str(e)) from e
-
-
-def build_sources(
-    settings: Settings, http: Http, platforms: set[Platform]
-) -> dict[Platform, CampaignSource]:
-    """Connectors only for the platforms in use, so credentials are needed only for those."""
-    sources: dict[Platform, CampaignSource] = {}
-    for platform in platforms:
-        if platform is Platform.GOOGLE_ADS:
-            sources[platform] = GoogleAdsSource(settings.google_ads_config(), http)
-        elif platform is Platform.META:
-            sources[platform] = MetaSource(settings.meta_config(), http)
-        else:
-            sources[platform] = TikTokSource(settings.tiktok_config(), http)
-    return sources
-
-
-def _landing(settings: Settings) -> LandingSink:
-    if settings.warehouse == "duckdb":
-        return DuckDBLanding(settings.data_dir / "landing.duckdb")
-    project = settings.bigquery_project()
-    try:
-        from google.cloud import bigquery
-
-        from adspend.storage.bigquery_landing import BigQueryLanding
-    except ImportError as e:
-        raise ConfigError("the BigQuery warehouse needs its extra: uv sync --extra gcp") from e
-    client = _google_client(
-        lambda: bigquery.Client(project=project, location=settings.bigquery.location)
-    )
-    return BigQueryLanding(client, settings.bigquery.landing_dataset, settings.bigquery.location)
-
-
-def _archive(settings: Settings) -> RawArchive:
-    if settings.archive == "local":
-        return LocalRawArchive(settings.data_dir / "raw")
-    bucket = settings.gcs_bucket()
-    try:
-        import google.cloud.storage as gcs
-
-        from adspend.storage.gcs_archive import GcsRawArchive
-    except ImportError as e:
-        raise ConfigError("the Cloud Storage archive needs its extra: uv sync --extra gcp") from e
-    client = _google_client(lambda: gcs.Client(project=settings.bigquery.project or None))
-    return GcsRawArchive(client.bucket(bucket), settings.gcs.prefix)
-
-
-def _google_client[T](create: Callable[[], T]) -> T:
-    from google.auth.exceptions import DefaultCredentialsError
-
-    try:
-        return create()
-    except DefaultCredentialsError as e:
-        raise ConfigError(
-            "no Google Cloud credentials: run `gcloud auth application-default login`; "
-            "see docs/setup/google-cloud.md"
-        ) from e
-
-
-def _landing_name(settings: Settings) -> str:
-    if settings.warehouse == "bigquery":
-        return f"BigQuery {settings.bigquery.project}.{settings.bigquery.landing_dataset}"
-    return str(settings.data_dir / "landing.duckdb")
-
-
-def _http(settings: Settings, client: httpx.AsyncClient) -> Http:
-    return Http(client, retry=RetryPolicy(attempts=settings.retry_attempts))
-
-
-def _http_client(settings: Settings) -> httpx.AsyncClient:
-    return httpx.AsyncClient(
-        timeout=settings.http_timeout_s,
-        headers={"User-Agent": f"adspend-platform/{__version__}"},
-    )
 
 
 def _positive(value: str) -> int:

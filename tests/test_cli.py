@@ -10,7 +10,7 @@ import duckdb
 import httpx
 import pytest
 
-from adspend import cli
+from adspend import cli, transform, wiring
 from adspend.connectors.google_oauth import AuthorizationRequest
 from adspend.core.models import Client, Run
 from adspend.fakeads import Failures, create_app
@@ -36,7 +36,7 @@ def run(
     def client(settings: Settings) -> httpx.AsyncClient:
         return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), timeout=10)
 
-    monkeypatch.setattr(cli, "_http_client", client)
+    monkeypatch.setattr(wiring, "http_client", client)
     monkeypatch.setenv("ADSPEND_DATA_DIR", str(tmp_path / "data"))
 
     def main(*args: str) -> tuple[int, str, str]:
@@ -204,7 +204,7 @@ def test_auth_prints_the_refresh_token_to_put_in_env(
     monkeypatch.setenv("ADSPEND_GOOGLE_ADS__CLIENT_ID", "client.apps.googleusercontent.com")
     monkeypatch.setenv("ADSPEND_GOOGLE_ADS__CLIENT_SECRET", "secret")
     monkeypatch.setattr(cli, "CallbackServer", SignedIn)
-    monkeypatch.setattr(cli, "_http_client", token_endpoint)
+    monkeypatch.setattr(wiring, "http_client", token_endpoint)
     monkeypatch.setattr("webbrowser.open", opened.append)
 
     code, out, _ = run("auth", "google-ads")
@@ -343,7 +343,7 @@ def dbt(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
         encoding="utf-8",
     )
     script.chmod(0o755)
-    monkeypatch.setattr(cli, "_venv_bin", lambda: bin_dir)
+    monkeypatch.setattr(transform, "venv_bin", lambda: bin_dir)
     monkeypatch.setenv("ADSPEND_TRANSFORM_DIR", TRANSFORM)
     return calls
 
@@ -487,7 +487,7 @@ def test_daily_points_dbt_at_the_warehouse_named_in_the_settings_file(
 def test_daily_without_dbt_stops_before_landing_anything(
     run: Main, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    monkeypatch.setattr(cli, "_venv_bin", lambda: tmp_path)
+    monkeypatch.setattr(transform, "venv_bin", lambda: tmp_path)
     monkeypatch.setenv("ADSPEND_TRANSFORM_DIR", TRANSFORM)
 
     code, _, err = run("daily")
@@ -511,6 +511,6 @@ def test_daily_without_the_dbt_project_names_the_setting(
 
 
 def test_dbt_is_looked_up_beside_this_interpreter() -> None:
-    assert cli._venv_bin() == Path(sys.executable).parent
+    assert transform.venv_bin() == Path(sys.executable).parent
     # The development environment installs the transform extra, so its dbt is there.
-    assert shutil.which("dbt", path=str(cli._venv_bin())) is not None
+    assert shutil.which("dbt", path=str(transform.venv_bin())) is not None

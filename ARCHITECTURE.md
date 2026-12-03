@@ -11,7 +11,10 @@
 | `adspend.fakeads` | The fake APIs: the real paths, JSON and error envelopes, serving the synthetic data, with failures that can be injected. |
 | `adspend.ingest` | The use case: for each account fetch, archive, check and replace; for each run a report. |
 | `adspend.settings` | Configuration from the environment and `.env`, validated before anything runs. |
-| `adspend.cli` | The `adspend` command, and the only place that wires settings, connectors and storage together. |
+| `adspend.wiring` | The adapters the settings ask for: connectors, landing tables, raw archive, HTTP clients. |
+| `adspend.loading` | The landing steps wired from the settings (accounts, rates, synthetic data), each returning its report. |
+| `adspend.transform` | `dbt build`, run from this program's environment against the warehouse in the settings. |
+| `adspend.cli` | The `adspend` command: parses the arguments, runs the steps and prints their reports. |
 | `transform/` | The dbt project: staging views over the landing tables, money in UAH, the fact table, monthly reports and budget pacing, on DuckDB or BigQuery. |
 | `infra/` | Terraform for Google Cloud: the Cloud Run job and its schedule, the datasets and the bucket, the secrets, the three service accounts, the GitHub identity provider and the budget. |
 
@@ -19,6 +22,8 @@ import-linter enforces the layers on every check:
 
 ```
 adspend.cli
+adspend.loading | adspend.transform
+adspend.wiring
 adspend.settings | adspend.fakeads
 adspend.ingest
 adspend.connectors | adspend.storage | adspend.synthetic

@@ -9,7 +9,6 @@ from datetime import UTC, datetime
 import httpx
 import pytest
 
-from adspend.cli import build_sources
 from adspend.connectors.http import Http
 from adspend.connectors.nbu import NbuRates
 from adspend.core.accounts import all_accounts, parse_accounts
@@ -17,6 +16,7 @@ from adspend.core.dates import local_today, trailing_window
 from adspend.core.landing import check_account, check_rows
 from adspend.core.platforms import Platform
 from adspend.settings import Settings, load_settings
+from adspend.wiring import build_sources
 
 pytestmark = pytest.mark.live
 

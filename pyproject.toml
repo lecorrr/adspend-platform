@@ -144,6 +144,8 @@ name = "Layers: entry points, services, adapters, core"
 type = "layers"
 layers = [
     "adspend.cli",
+    "adspend.loading | adspend.transform",
+    "adspend.wiring",
     "adspend.settings | adspend.fakeads",
     "adspend.ingest",
     "adspend.connectors | adspend.storage | adspend.synthetic",

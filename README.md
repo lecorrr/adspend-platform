@@ -208,7 +208,7 @@ images, builds the Cloud Run image and runs `adspend daily` in it as far as it g
 Google credentials.
 
 The core has no I/O, and import-linter keeps it that way: connectors, storage and the fake
-platforms are adapters, and only the CLI wires them together. The tests run every connector
+platforms are adapters, put together only by the layers above them (wiring, loading, the CLI). The tests run every connector
 against the fake platforms in process and against canned answers for the failures the fake
 does not produce; the BigQuery and Cloud Storage adapters run against recording fakes of their
 clients. One test ingests 45 days for all 8 accounts and checks that every micro of spend
