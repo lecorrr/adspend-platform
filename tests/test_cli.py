@@ -17,7 +17,7 @@ from adspend.fakeads import Failures, create_app
 from adspend.settings import Settings
 from adspend.synthetic import SyntheticAds
 from tests.google_fakes import FakeBigQuery, FakeStorage
-from tests.support import NOW, ROOT, SYNTHETIC_ACCOUNTS, json_response
+from tests.support import NOW, ROOT, SYNTHETIC_ACCOUNTS, SYNTHETIC_BUDGETS, json_response
 
 Main = Callable[..., tuple[int, str, str]]
 
@@ -38,6 +38,7 @@ def run(
 
     monkeypatch.setattr(wiring, "http_client", client)
     monkeypatch.setenv("ADSPEND_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("ADSPEND_BUDGETS_FILE", str(SYNTHETIC_BUDGETS))
 
     def main(*args: str) -> tuple[int, str, str]:
         code = cli.main(["--accounts", str(SYNTHETIC_ACCOUNTS), *args])
@@ -87,6 +88,23 @@ def test_fx_loads_rates_for_the_accounts_currencies(run: Main, tmp_path: Path) -
     assert code == 0
     assert "for EUR, UAH, USD" in out
     assert _landed(tmp_path, "SELECT count(*) FROM landing_fx_rate") == [(6,)]
+
+
+def test_budgets_replace_the_ones_that_landed_before(
+    run: Main, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    code, out, _ = run("budgets")
+
+    assert code == 0
+    assert out.strip() == "ok   budgets: 33 months for 3 clients"
+    fewer = tmp_path / "budgets.csv"
+    fewer.write_text("client_id,month,budget_uah\nkvitka,2026-12-01,1.50\n", encoding="utf-8")
+    monkeypatch.setenv("ADSPEND_BUDGETS_FILE", str(fewer))
+
+    assert run("budgets")[0] == 0
+    assert _landed(tmp_path, "SELECT client_id, month, budget_micros FROM landing_budget") == [
+        ("kvitka", date(2026, 12, 1), 1_500_000)
+    ]
 
 
 def test_a_failed_account_makes_the_run_fail(run: Main, tmp_path: Path) -> None:
@@ -306,6 +324,7 @@ def test_the_demo_lands_the_same_numbers_on_every_machine(run: Main) -> None:
     assert code == 0
     assert "8 of 8 accounts loaded" in out
     assert "exchange rates 2026-09-04..2026-12-02: 270 rows" in out
+    assert "ok   budgets: 33 months for 3 clients" in out
     totals = {line.split()[0]: line.split()[-1] for line in run("totals")[1].splitlines()}
     assert len(totals) == 8
     # The synthetic data is a function of the seed and the dates; a change here is deliberate.
@@ -395,6 +414,8 @@ def test_daily_lands_synthetic_data_then_builds_the_models_as_of_that_day(
     assert call["args"] == _build_as_of("2026-12-02")
     assert call["settings"]["ADSPEND_WAREHOUSE"] == "duckdb"
     assert call["settings"]["ADSPEND_DATA_DIR"] == str(tmp_path / "data")
+    assert "ok   budgets: 33 months for 3 clients" in out
+    assert _landed(tmp_path, "SELECT count(*) FROM landing_budget") == [(33,)]
     assert out.rstrip().endswith("as of 2026-12-02: landing ok, models ok")
 
 
@@ -471,7 +492,10 @@ def test_daily_points_dbt_at_the_warehouse_named_in_the_settings_file(
     code, _, _ = run("daily")
 
     assert code == 0
-    assert len(warehouse.merges()) == 9
+    # One per account, one for the rates and one for the budgets.
+    targets = [merge.sql.split("`")[1].rsplit(".", 1)[1] for merge in warehouse.merges()]
+    assert sorted(set(targets)) == ["landing_budget", "landing_campaign_day", "landing_fx_rate"]
+    assert len(targets) == 10
     [call] = _dbt_calls(dbt)
     assert {
         name: call["settings"][name] for name in DBT_SETTINGS if name != "ADSPEND_DATA_DIR"
@@ -495,6 +519,35 @@ def test_daily_without_dbt_stops_before_landing_anything(
     assert code == 2
     assert "needs dbt: uv sync --extra transform" in err
     assert not (tmp_path / "data").exists()
+
+
+@pytest.mark.parametrize(
+    ("budgets", "message"),
+    [
+        ("client_id,month,budget_uah\nkvitka,2026-12-02,1\n", "budgets.csv, line 2: month"),
+        (None, "cannot read the budgets file"),
+    ],
+)
+def test_daily_with_a_broken_budgets_file_stops_before_landing_anything(
+    run: Main,
+    dbt: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    budgets: str | None,
+    message: str,
+) -> None:
+    path = tmp_path / "budgets.csv"
+    if budgets is not None:
+        path.write_text(budgets, encoding="utf-8")
+    monkeypatch.setenv("ADSPEND_BUDGETS_FILE", str(path))
+
+    code, out, err = run("daily")
+
+    assert code == 2
+    assert message in err
+    assert out == ""
+    assert not (tmp_path / "data").exists()
+    assert _dbt_calls(dbt) == []
 
 
 def test_daily_without_the_dbt_project_names_the_setting(

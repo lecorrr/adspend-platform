@@ -19,6 +19,7 @@ from adspend.core.models import (
     check_currency,
 )
 from adspend.core.platforms import Platform
+from adspend.core.validation import describe
 
 _SLUG = re.compile(r"[a-z0-9][a-z0-9-]*")
 _DIGITS = re.compile(r"\d+")
@@ -78,9 +79,7 @@ class _ClientIn(BaseModel):
     @field_validator("id")
     @classmethod
     def _id(cls, value: str) -> str:
-        if not _SLUG.fullmatch(value):
-            raise ValueError(f"client ids are lowercase letters, digits and dashes: {value!r}")
-        return value
+        return check_client_id(value)
 
 
 class _ConfigIn(BaseModel):
@@ -99,6 +98,13 @@ class _ConfigIn(BaseModel):
         if repeated:
             raise ValueError(f"ad accounts appear more than once: {repeated}")
         return self
+
+
+def check_client_id(value: str) -> str:
+    """A client id names the client in every table and report, so it is a plain slug."""
+    if not _SLUG.fullmatch(value):
+        raise ValueError(f"client ids are lowercase letters, digits and dashes: {value!r}")
+    return value
 
 
 def normalize_account_id(platform: Platform, account_id: str) -> str:
@@ -128,7 +134,7 @@ def parse_accounts(text: str, source: str) -> tuple[Client, ...]:
     try:
         parsed = _ConfigIn.model_validate(data)
     except ValidationError as e:
-        raise ConfigError(f"{source}: {_describe(e)}") from e
+        raise ConfigError(f"{source}: {describe(e)}") from e
     return tuple(_client(client) for client in parsed.clients)
 
 
@@ -155,11 +161,3 @@ def _client(client: _ClientIn) -> Client:
         for account in client.accounts
     )
     return Client(id=client.id, name=client.name, accounts=accounts)
-
-
-def _describe(error: ValidationError) -> str:
-    problems = []
-    for item in error.errors():
-        where = ".".join(str(part) for part in item["loc"]) or "file"
-        problems.append(f"{where}: {item['msg']}")
-    return "; ".join(problems)

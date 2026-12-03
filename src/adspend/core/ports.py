@@ -7,6 +7,7 @@ from adspend.core.dates import DateWindow
 from adspend.core.models import (
     AccountInfo,
     AdAccount,
+    Budget,
     CampaignDay,
     Fetch,
     FxRate,
@@ -48,6 +49,10 @@ class LandingSink(Protocol):
     ) -> int: ...
 
     def replace_fx(self, run: Run, window: DateWindow, rates: Sequence[FxRate]) -> int: ...
+
+    def replace_budgets(self, run: Run, budgets: Sequence[Budget]) -> int:
+        """Replaces every budget with these, in one transaction."""
+        ...
 
     def totals(self) -> list[LandedTotal]: ...
 

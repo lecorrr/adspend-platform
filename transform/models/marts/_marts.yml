@@ -91,7 +91,7 @@ unit_tests:
           - {client_id: steady, day: 2026-11-11, spend_uah: 99999}
           - {client_id: hot, day: 2026-11-05, spend_uah: 15000}
           - {client_id: unbudgeted, day: 2026-11-05, spend_uah: 700}
-      - input: ref('budgets')
+      - input: ref('stg_budgets')
         rows:
           - {client_id: steady, month: 2026-11-01, budget_uah: 30000}
           - {client_id: steady, month: 2026-12-01, budget_uah: 1}
@@ -113,7 +113,7 @@ unit_tests:
       - input: ref('fct_campaign_days')
         rows:
           - {client_id: steady, day: 2026-11-30, spend_uah: 31000}
-      - input: ref('budgets')
+      - input: ref('stg_budgets')
         rows:
           - {client_id: steady, month: 2026-11-01, budget_uah: 30000}
     expect:

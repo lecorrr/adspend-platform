@@ -31,3 +31,13 @@ models:
       - unique_combination:
           arguments:
             columns: ["day", "currency"]
+
+  - name: stg_budgets
+    description: Each client's budget per month in hryvnias, as the app or the budgets file set it.
+    columns:
+      - name: budget_uah
+        data_tests: [not_null, non_negative]
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: ["client_id", "month"]

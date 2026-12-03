@@ -1,4 +1,4 @@
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -7,7 +7,7 @@ import pytest
 from adspend.core.dates import trailing_window
 from adspend.core.errors import DataError
 from adspend.core.landing import check_account, check_rows
-from adspend.core.models import AccountInfo, FxRate, Run
+from adspend.core.models import AccountInfo, Budget, FxRate, Run
 from adspend.core.platforms import Platform
 from tests.support import AS_OF, make_account, make_day
 
@@ -110,3 +110,17 @@ def test_a_clean_batch_passes() -> None:
 
     check_rows(account, WINDOW, rows)
     check_rows(account, WINDOW, [])
+
+
+@pytest.mark.parametrize(
+    ("month", "micros", "message"),
+    [
+        (date(2026, 12, 2), 1, "a budget's month is given by its first day, not 2026-12-02"),
+        (date(2026, 12, 1), -1, "a budget must not be negative, got -1"),
+    ],
+)
+def test_a_budget_is_for_a_whole_month_and_not_negative(
+    month: date, micros: int, message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        Budget("acme", month, micros)

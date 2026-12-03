@@ -5,6 +5,19 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Budgets land in the warehouse like any other input: `landing_budget` holds each client's
+  budget per month, replaced as a whole from `ADSPEND_BUDGETS_FILE` by `adspend budgets` and on
+  every `demo` and `daily` run, with a migration for DuckDB and BigQuery.
+
+### Changed
+
+- dbt reads the budgets from `landing_budget` through `stg_budgets`; the budgets seed is gone,
+  and the synthetic budgets moved to `config/budgets.synthetic.csv`.
+- `cli.py` only parses arguments and prints reports; the wiring, the landing steps and the dbt
+  runner moved to their own modules.
+
 ### Fixed
 
 - CI's `terraform validate` refused the provider: `init` ran with `-lockfile=readonly`, so it

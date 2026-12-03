@@ -37,3 +37,18 @@ sources:
           - unique_combination:
               arguments:
                 columns: ["day", "currency"]
+      - name: landing_budget
+        description: >
+          Each client's budget per month in integer micros of hryvnias, replaced as a whole on
+          every run from the budgets file or the app.
+        columns:
+          - name: client_id
+            data_tests: [not_null]
+          - name: month
+            data_tests: [not_null, month_start]
+          - name: budget_micros
+            data_tests: [not_null, non_negative]
+        data_tests:
+          - unique_combination:
+              arguments:
+                columns: ["client_id", "month"]

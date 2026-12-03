@@ -1,7 +1,7 @@
 import gzip
 import json
 import threading
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import cast
@@ -12,7 +12,7 @@ from google.cloud import bigquery
 
 from adspend.core.dates import trailing_window
 from adspend.core.errors import ConfigError, StorageError
-from adspend.core.models import FxRate, LandedTotal, RawPage, Run
+from adspend.core.models import Budget, FxRate, LandedTotal, RawPage, Run
 from adspend.storage.bigquery_landing import BigQueryLanding
 from adspend.storage.gcs_archive import GcsRawArchive
 from adspend.storage.raw_archive import LocalRawArchive
@@ -37,13 +37,69 @@ def test_a_new_dataset_is_created_and_migrated_once() -> None:
     ddl = [s.sql for s in fake.statements if "CREATE TABLE" in s.sql]
     assert any("landing_campaign_day" in sql and "PARTITION BY day" in sql for sql in ddl)
     assert any("landing_fx_rate" in sql for sql in ddl)
+    assert any("landing_budget" in sql for sql in ddl)
     assert [s.params for s in fake.statements if "INSERT INTO" in s.sql] == [
-        {"version": "0001_landing_tables"}
+        {"version": "0001_landing_tables"},
+        {"version": "0002_budgets"},
     ]
 
-    again = FakeBigQuery(applied={"0001_landing_tables"})
+    again = FakeBigQuery(applied={"0001_landing_tables", "0002_budgets"})
     _landing(again)
-    assert not any("landing_campaign_day" in s.sql for s in again.statements)
+    assert not any("adspend_landing.landing_" in s.sql for s in again.statements)
+
+
+def test_a_warehouse_from_the_last_release_gets_only_the_new_migration() -> None:
+    fake = FakeBigQuery(applied={"0001_landing_tables"})
+
+    _landing(fake)
+
+    ddl = [s.sql for s in fake.statements if "CREATE TABLE IF NOT EXISTS" in s.sql]
+    created = [sql.split("`")[1] for sql in ddl]
+    assert created == [
+        "adspend-demo.adspend_landing.schema_migrations",
+        "adspend-demo.adspend_landing.landing_budget",
+    ]
+
+
+def test_budgets_are_staged_and_replaced_as_a_whole_by_one_merge() -> None:
+    fake = FakeBigQuery()
+    budgets = [Budget("acme", date(2026, 12, 1), 1_500_000), Budget("beta", date(2026, 11, 1), 0)]
+
+    assert _landing(fake).replace_budgets(RUN, budgets) == 2
+
+    ((staging, loaded),) = fake.loads
+    assert staging == "adspend-demo.adspend_landing._stage_20261202T093000Z_00ab12cd_budgets"
+    assert loaded[0] == {
+        "client_id": "acme",
+        "month": "2026-12-01",
+        "budget_micros": 1_500_000,
+        "run_id": RUN.id,
+        "loaded_at": NOW.isoformat(),
+    }
+    (merge,) = fake.merges()
+    sql = " ".join(merge.sql.split())
+    assert "MERGE `adspend-demo.adspend_landing.landing_budget` AS target" in sql
+    assert f"USING `{staging}` AS source ON FALSE" in sql
+    # No condition on the delete: every budget is replaced.
+    assert "WHEN NOT MATCHED BY SOURCE THEN DELETE" in sql
+    assert fake.deleted == [staging]
+
+
+def test_no_budgets_stage_nothing_and_still_empty_the_table() -> None:
+    fake = FakeBigQuery()
+
+    assert _landing(fake).replace_budgets(RUN, []) == 0
+
+    assert fake.loads == []
+    assert len(fake.merges()) == 1
+
+
+def test_a_refused_budget_merge_is_a_storage_error_and_drops_the_staging_table() -> None:
+    fake = FakeBigQuery(failures={"landing_budget` AS target": google_errors.BadRequest("no")})
+
+    with pytest.raises(StorageError, match="BigQuery: replacing the budgets failed"):
+        _landing(fake).replace_budgets(RUN, [Budget("acme", date(2026, 12, 1), 1)])
+    assert fake.deleted == ["adspend-demo.adspend_landing._stage_20261202T093000Z_00ab12cd_budgets"]
 
 
 @pytest.mark.parametrize("location", ["US", "us"])

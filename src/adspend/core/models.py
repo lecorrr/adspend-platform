@@ -153,6 +153,21 @@ class FxRate:
 
 
 @dataclass(frozen=True, slots=True)
+class Budget:
+    """A client's budget for one calendar month, in hryvnias as integer micros."""
+
+    client_id: str
+    month: date
+    budget_micros: int
+
+    def __post_init__(self) -> None:
+        if self.month.day != 1:
+            raise ValueError(f"a budget's month is given by its first day, not {self.month}")
+        if self.budget_micros < 0:
+            raise ValueError(f"a budget must not be negative, got {self.budget_micros}")
+
+
+@dataclass(frozen=True, slots=True)
 class LandedTotal:
     """What the landing tables hold for one account, for summaries and checks."""
 

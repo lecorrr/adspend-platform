@@ -23,7 +23,7 @@ budgets as (
     select
         budgets.client_id,
         budgets.budget_uah
-    from {{ ref('budgets') }} as budgets
+    from {{ ref('stg_budgets') }} as budgets
     cross join period
     where budgets.month = period.month
 ),

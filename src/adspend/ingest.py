@@ -1,4 +1,5 @@
-"""The ingest use case: fetch each account's window, archive it, replace it in the landing tables.
+"""The ingest use case: fetch each account's window, archive it, replace it in the landing tables;
+and the exchange rates and the budgets beside them.
 
 An account that fails does not stop the others; the run reports every failure, and the caller
 exits non-zero. Raw responses are archived before the rows are checked, so a refused batch can
@@ -16,7 +17,7 @@ from anyio import to_thread
 from adspend.core.dates import DateWindow, local_today, trailing_window
 from adspend.core.errors import AdspendError, ConfigError
 from adspend.core.landing import check_account, check_rows
-from adspend.core.models import AdAccount, Run
+from adspend.core.models import AdAccount, Budget, Run
 from adspend.core.platforms import Platform
 from adspend.core.ports import CampaignSource, FxSource, LandingSink, RawArchive
 
@@ -53,6 +54,13 @@ class FxResult:
     window: DateWindow
     rows: int = 0
     archive: str | None = None
+    error: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class BudgetsResult:
+    rows: int = 0
+    clients: int = 0
     error: str | None = None
 
 
@@ -117,6 +125,18 @@ async def ingest_fx(
         return FxResult(window=window, error=str(e))
     log.info("exchange rates %s: %d rows", window, count)
     return FxResult(window=window, rows=count, archive=location)
+
+
+def ingest_budgets(run: Run, budgets: Sequence[Budget], sink: LandingSink) -> BudgetsResult:
+    """Replaces the budgets in the landing tables with these."""
+    try:
+        count = sink.replace_budgets(run, budgets)
+    except AdspendError as e:
+        log.error("budgets failed: %s", e)
+        return BudgetsResult(error=str(e))
+    clients = len({budget.client_id for budget in budgets})
+    log.info("budgets: %d months for %d clients", count, clients)
+    return BudgetsResult(rows=count, clients=clients)
 
 
 async def _ingest_account(

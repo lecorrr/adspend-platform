@@ -1,5 +1,5 @@
-"""The `adspend` command: the fake platforms, ingestion, exchange rates, account checks and the
-daily run that lands the data and builds the models."""
+"""The `adspend` command: the fake platforms, ingestion, exchange rates, budgets, account checks
+and the daily run that lands the data and builds the models."""
 
 import argparse
 import logging
@@ -23,6 +23,7 @@ from adspend.core.models import AdAccount, Client, Run
 from adspend.core.money import from_micros
 from adspend.core.platforms import Platform
 from adspend.ingest import (
+    BudgetsResult,
     FxResult,
     IngestReport,
     WindowFor,
@@ -109,6 +110,11 @@ def _parser() -> argparse.ArgumentParser:
     _window_arguments(fx)
     fx.set_defaults(handler=_fx)
 
+    budgets = commands.add_parser(
+        "budgets", help="replace the budgets in the landing tables with ADSPEND_BUDGETS_FILE"
+    )
+    budgets.set_defaults(handler=_budgets)
+
     accounts = commands.add_parser("accounts", help="check each account against its platform")
     accounts.set_defaults(handler=_accounts)
 
@@ -177,12 +183,19 @@ def _fx(args: argparse.Namespace, settings: Settings) -> int:
     return _print_fx(loading.load_fx(settings, run, window, wanted, wiring.http_client), wanted)
 
 
+def _budgets(args: argparse.Namespace, settings: Settings) -> int:
+    budgets = wiring.budgets(settings)
+    return _print_budgets(loading.land_budgets(settings, Run.start(), budgets))
+
+
 def _demo(args: argparse.Namespace, settings: Settings) -> int:
     run = Run.start()
     as_of: date = args.as_of or local_today(run.started_at, _AGENCY_TIMEZONE)
     clients = wiring.clients(settings)
+    budgets = wiring.budgets(settings)
     landed = loading.land_synthetic(settings, run, clients, as_of, args.days, args.seed)
-    return _print_landed(landed, clients, settings)
+    budgeted = loading.land_budgets(settings, run, budgets)
+    return max(_print_landed(landed, clients, settings), _print_budgets(budgeted))
 
 
 def _daily(args: argparse.Namespace, settings: Settings) -> int:
@@ -193,9 +206,11 @@ def _daily(args: argparse.Namespace, settings: Settings) -> int:
     """
     run = Run.start()
     as_of = local_today(run.started_at, _AGENCY_TIMEZONE)
-    # Checked before anything lands: a job without dbt or its project is a broken deployment.
+    # Checked before anything lands: a job without dbt or its project is a broken deployment, and
+    # one that cannot read its accounts or budgets is a broken configuration.
     build = transform.build_command(settings, as_of)
     clients = wiring.clients(settings)
+    budgets = wiring.budgets(settings)
     if settings.mode == "synthetic":
         synthetic = loading.land_synthetic(
             settings, run, clients, as_of, _DAILY_SYNTHETIC_DAYS, _SEED
@@ -209,6 +224,7 @@ def _daily(args: argparse.Namespace, settings: Settings) -> int:
             settings, run, all_accounts(clients), lookback_windows(run), wiring.http_client
         )
         landed = max(rated, _print_accounts(report, settings))
+    landed = max(landed, _print_budgets(loading.land_budgets(settings, run, budgets)))
     built = transform.run(build, settings)
     print(f"daily run {run.id} as of {as_of}: landing {_outcome(landed)}, models {_outcome(built)}")
     return max(landed, built)
@@ -234,6 +250,14 @@ def _print_fx(result: FxResult, wanted: frozenset[str]) -> int:
     print(
         f"ok   exchange rates {result.window}: {result.rows} rows for {', '.join(sorted(wanted))}"
     )
+    return 0
+
+
+def _print_budgets(result: BudgetsResult) -> int:
+    if result.error:
+        print(f"FAIL budgets: {result.error}")
+        return 1
+    print(f"ok   budgets: {result.rows} months for {result.clients} clients")
     return 0
 
 

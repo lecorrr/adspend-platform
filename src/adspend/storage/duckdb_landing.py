@@ -1,7 +1,7 @@
 """The landing tables in a local DuckDB file, for development and tests without Google Cloud.
 
-The schema mirrors the BigQuery landing tables. Each account's window is replaced in one
-transaction, so a failed load leaves the previous rows in place.
+The schema mirrors the BigQuery landing tables. Each account's window, and the budgets as a
+whole, are replaced in one transaction, so a failed load leaves the previous rows in place.
 """
 
 import json
@@ -16,7 +16,7 @@ from typing import Self
 import duckdb
 
 from adspend.core.dates import DateWindow
-from adspend.core.models import AdAccount, CampaignDay, FxRate, LandedTotal, Run
+from adspend.core.models import AdAccount, Budget, CampaignDay, FxRate, LandedTotal, Run
 
 _MIGRATIONS = (
     (
@@ -50,6 +50,19 @@ _MIGRATIONS = (
         );
         """,
     ),
+    (
+        "0002_budgets",
+        """
+        CREATE TABLE landing_budget (
+            client_id VARCHAR NOT NULL,
+            month DATE NOT NULL CHECK (day(month) = 1),
+            budget_micros BIGINT NOT NULL CHECK (budget_micros >= 0),
+            run_id VARCHAR NOT NULL,
+            loaded_at TIMESTAMPTZ NOT NULL,
+            PRIMARY KEY (client_id, month)
+        );
+        """,
+    ),
 )
 _INSERT_DAY = """
     INSERT INTO landing_campaign_day (
@@ -61,6 +74,10 @@ _INSERT_DAY = """
 """
 _INSERT_FX = """
     INSERT INTO landing_fx_rate (day, currency, uah_per_unit, run_id, loaded_at)
+    VALUES (?, ?, ?, ?, ?)
+"""
+_INSERT_BUDGET = """
+    INSERT INTO landing_budget (client_id, month, budget_micros, run_id, loaded_at)
     VALUES (?, ?, ?, ?, ?)
 """
 
@@ -130,6 +147,15 @@ class DuckDBLanding:
             )
             if values:
                 self._db.executemany(_INSERT_FX, values)
+        return len(values)
+
+    def replace_budgets(self, run: Run, budgets: Sequence[Budget]) -> int:
+        loaded_at = datetime.now(tz=UTC)
+        values = [(b.client_id, b.month, b.budget_micros, run.id, loaded_at) for b in budgets]
+        with self._lock, self._transaction():
+            self._db.execute("DELETE FROM landing_budget")
+            if values:
+                self._db.executemany(_INSERT_BUDGET, values)
         return len(values)
 
     def totals(self) -> list[LandedTotal]:

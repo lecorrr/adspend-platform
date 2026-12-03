@@ -30,13 +30,14 @@ RUN groupadd --system --gid 10001 app \
     && useradd --system --uid 10001 --gid app --no-create-home --shell /usr/sbin/nologin app \
     && mkdir /data && chown 10001:10001 /data
 COPY --from=build /app/.venv /app/.venv
-COPY config/accounts.synthetic.toml /app/config/accounts.synthetic.toml
+COPY config/accounts.synthetic.toml config/budgets.synthetic.csv /app/config/
 # The dbt project for `adspend daily`. It stays read-only: dbt writes its artifacts under /tmp.
 COPY transform /app/transform
 ENV PATH=/app/.venv/bin:$PATH \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     ADSPEND_ACCOUNTS_FILE=/app/config/accounts.synthetic.toml \
+    ADSPEND_BUDGETS_FILE=/app/config/budgets.synthetic.csv \
     ADSPEND_DATA_DIR=/data \
     ADSPEND_TRANSFORM_DIR=/app/transform \
     DBT_TARGET_PATH=/tmp/dbt/target \

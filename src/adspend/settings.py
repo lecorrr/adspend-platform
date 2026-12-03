@@ -86,6 +86,7 @@ class Settings(BaseSettings):
     mode: Literal["synthetic", "live"] = "synthetic"
     fake_ads_url: str = "http://127.0.0.1:8070"
     accounts_file: Path = Path("config/accounts.synthetic.toml")
+    budgets_file: Path = Path("config/budgets.synthetic.csv")
     data_dir: Path = Path("data")
     # The dbt project that `adspend daily` builds; its profiles.yml lives in the same folder.
     transform_dir: Path = Path("transform")

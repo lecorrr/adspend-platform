@@ -1,6 +1,6 @@
-"""Landing runs wired from the settings: the accounts' campaign days, the exchange rates, and
-synthetic data from the fake platforms run in process. Each returns its report; printing it is
-the caller's job."""
+"""Landing runs wired from the settings: the accounts' campaign days, the exchange rates, the
+budgets, and synthetic data from the fake platforms run in process. Each returns its report;
+printing it is the caller's job."""
 
 from collections.abc import Sequence
 from contextlib import closing
@@ -15,9 +15,17 @@ from adspend.connectors.nbu import NbuRates
 from adspend.core.accounts import all_accounts
 from adspend.core.dates import DateWindow, trailing_window
 from adspend.core.errors import ConfigError
-from adspend.core.models import AdAccount, Client, Run
+from adspend.core.models import AdAccount, Budget, Client, Run
 from adspend.core.ports import LandingSink, RawArchive
-from adspend.ingest import FxResult, IngestReport, WindowFor, ingest_accounts, ingest_fx
+from adspend.ingest import (
+    BudgetsResult,
+    FxResult,
+    IngestReport,
+    WindowFor,
+    ingest_accounts,
+    ingest_budgets,
+    ingest_fx,
+)
 from adspend.settings import Settings
 from adspend.wiring import HttpClientFor
 
@@ -78,6 +86,11 @@ def load_fx(
 
     with closing(wiring.landing(settings)) as sink:
         return anyio.run(go, sink, wiring.archive(settings))
+
+
+def land_budgets(settings: Settings, run: Run, budgets: Sequence[Budget]) -> BudgetsResult:
+    with closing(wiring.landing(settings)) as sink:
+        return ingest_budgets(run, budgets, sink)
 
 
 def land_synthetic(

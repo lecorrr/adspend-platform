@@ -57,8 +57,8 @@ flowchart LR
     ingest --> raw[(Raw archive: disk or Cloud Storage)]
     ingest --> checks{Landing contract}
     checks --> landing[(Landing tables: DuckDB or BigQuery)]
+    budgets[budgets.csv] --> landing
     landing --> dbt[dbt models]
-    budgets[Budgets] --> dbt
     dbt --> reports[(Reports and pacing)]
 ```
 
@@ -139,8 +139,10 @@ as their value; Google Ads uses the conversion actions set as primary in the acc
 | `client_months` | client, month | The same across platforms. |
 | `client_pacing` | client | This month's spend through yesterday against the budget's share, the month-end projection and a status: under, on track, over or no budget. |
 
-Budgets come from [transform/seeds/budgets.csv](transform/seeds/budgets.csv) until the Django
-app of milestone 4 manages them. `make transform` builds and tests the models on the warehouse
+Budgets are hryvnias per client and month in
+[config/budgets.synthetic.csv](config/budgets.synthetic.csv) (`ADSPEND_BUDGETS_FILE`). They land
+in `landing_budget` like any other input: `adspend budgets` replaces them as a whole, and `demo`
+and `daily` do it on every run. `make transform` builds and tests the models on the warehouse
 `ADSPEND_WAREHOUSE` names; `AS_OF=YYYY-MM-DD` reports as of another day.
 
 ## Commands
@@ -149,15 +151,17 @@ app of milestone 4 manages them. `make transform` builds and tests the models on
 | --- | --- |
 | `adspend ingest` | Fetches every account's lookback window into the landing tables. `--platform`, `--client`, `--days N` or `--since` and `--until` narrow it. |
 | `adspend fx` | Fetches the NBU rates for the accounts' currencies, USD and EUR. |
+| `adspend budgets` | Replaces the budgets in the landing tables with the budgets file. |
 | `adspend demo` | Lands synthetic data from the fake platforms in process: `--as-of` and `--days`. |
-| `adspend daily` | The scheduled run: lands the latest data (synthetic: 120 days; live: the rates and every account's lookback), then `dbt build` as of the same Kyiv day. |
+| `adspend daily` | The scheduled run: lands the latest data (synthetic: 120 days; live: the rates and every account's lookback) and the budgets, then `dbt build` as of the same Kyiv day. |
 | `adspend accounts` | Checks each account against its platform: access, currency, time zone. |
 | `adspend totals` | Rows, days and spend per account in the landing tables. |
 | `adspend fake-ads` | Serves the fake platforms over HTTP. `--failure-rate 0.2` throttles a fifth of the requests. |
 | `adspend auth google-ads` | Signs in to Google once and prints the refresh token for `.env`. |
 
-`ingest`, `fx`, `demo` and `daily` exit with 1 when an account, the rates or a model failed,
-and with 2 when the configuration is wrong; the message names the file or the variable.
+`ingest`, `fx`, `budgets`, `demo` and `daily` exit with 1 when an account, the rates, the
+budgets or a model failed, and with 2 when the configuration is wrong; the message names the
+file or the variable.
 
 ## Sandboxes, live mode and Google Cloud
 
@@ -186,6 +190,7 @@ Settings come from the environment or `.env` ([.env.example](.env.example) lists
 | `ADSPEND_WAREHOUSE` | `duckdb` | Where the landing tables and the models live: `duckdb` or `bigquery`. |
 | `ADSPEND_ARCHIVE` | `local` | Where raw responses go: `local` or `gcs`. |
 | `ADSPEND_ACCOUNTS_FILE` | `config/accounts.synthetic.toml` | The clients and accounts. |
+| `ADSPEND_BUDGETS_FILE` | `config/budgets.synthetic.csv` | Each client's budget per month in UAH. |
 | `ADSPEND_DATA_DIR` | `data` | The local DuckDB files and raw archive. |
 | `ADSPEND_TRANSFORM_DIR` | `transform` | The dbt project that `adspend daily` builds. |
 | `ADSPEND_ENV_FILE` |  | A file to read settings from instead of `.env`; it has to exist. The Cloud Run job mounts its secrets as one. |

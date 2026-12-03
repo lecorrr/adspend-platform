@@ -4,7 +4,6 @@ config-version: 2
 profile: adspend
 
 model-paths: ["models"]
-seed-paths: ["seeds"]
 test-paths: ["tests"]
 macro-paths: ["macros"]
 clean-targets: ["target", "logs"]
@@ -24,11 +23,3 @@ models:
       +materialized: view
     marts:
       +materialized: table
-
-seeds:
-  adspend:
-    budgets:
-      +column_types:
-        client_id: string
-        month: date
-        budget_uah: numeric

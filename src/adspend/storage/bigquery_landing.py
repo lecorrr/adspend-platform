@@ -20,7 +20,7 @@ from google.cloud.bigquery.table import RowIterator
 
 from adspend.core.dates import DateWindow
 from adspend.core.errors import ConfigError, StorageError
-from adspend.core.models import AdAccount, CampaignDay, FxRate, LandedTotal, Run
+from adspend.core.models import AdAccount, Budget, CampaignDay, FxRate, LandedTotal, Run
 
 log = logging.getLogger(__name__)
 
@@ -69,6 +69,21 @@ _MIGRATIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
             """,
         ),
     ),
+    (
+        "0002_budgets",
+        (
+            """
+            CREATE TABLE IF NOT EXISTS `{dataset}.landing_budget` (
+                client_id STRING NOT NULL,
+                month DATE NOT NULL,
+                budget_micros INT64 NOT NULL,
+                run_id STRING NOT NULL,
+                loaded_at TIMESTAMP NOT NULL,
+                PRIMARY KEY (client_id, month) NOT ENFORCED
+            )
+            """,
+        ),
+    ),
 )
 
 # ON FALSE matches nothing: every staged row is inserted and every target row in the account's
@@ -107,6 +122,17 @@ WHEN NOT MATCHED BY TARGET THEN
         source.day, source.currency, CAST(source.uah_per_unit AS NUMERIC), source.run_id,
         source.loaded_at
     )
+"""
+
+# The budgets are small and always replaced as a whole: every target row goes.
+_REPLACE_BUDGETS = """
+MERGE `{target}` AS target
+USING `{staging}` AS source
+ON FALSE
+WHEN NOT MATCHED BY SOURCE THEN DELETE
+WHEN NOT MATCHED BY TARGET THEN
+    INSERT (client_id, month, budget_micros, run_id, loaded_at)
+    VALUES (source.client_id, source.month, source.budget_micros, source.run_id, source.loaded_at)
 """
 
 _CREATE_MIGRATIONS = """
@@ -149,6 +175,14 @@ _FX_STAGING = (
     bigquery.SchemaField("day", "DATE", mode="REQUIRED"),
     bigquery.SchemaField("currency", "STRING", mode="REQUIRED"),
     bigquery.SchemaField("uah_per_unit", "STRING", mode="REQUIRED"),
+    bigquery.SchemaField("run_id", "STRING", mode="REQUIRED"),
+    bigquery.SchemaField("loaded_at", "TIMESTAMP", mode="REQUIRED"),
+)
+
+_BUDGET_STAGING = (
+    bigquery.SchemaField("client_id", "STRING", mode="REQUIRED"),
+    bigquery.SchemaField("month", "DATE", mode="REQUIRED"),
+    bigquery.SchemaField("budget_micros", "INT64", mode="REQUIRED"),
     bigquery.SchemaField("run_id", "STRING", mode="REQUIRED"),
     bigquery.SchemaField("loaded_at", "TIMESTAMP", mode="REQUIRED"),
 )
@@ -215,6 +249,24 @@ class BigQueryLanding:
                 self._query(
                     f"replacing the exchange rates {window}", sql, _window_parameters(window)
                 )
+        return len(records)
+
+    def replace_budgets(self, run: Run, budgets: Sequence[Budget]) -> int:
+        loaded_at = self._now().isoformat()
+        records: list[Record] = [
+            {
+                "client_id": budget.client_id,
+                "month": budget.month.isoformat(),
+                "budget_micros": budget.budget_micros,
+                "run_id": run.id,
+                "loaded_at": loaded_at,
+            }
+            for budget in budgets
+        ]
+        with self._staging(_staging_name(run, "budgets"), _BUDGET_STAGING, records) as staging:
+            sql = _REPLACE_BUDGETS.format(target=f"{self._dataset}.landing_budget", staging=staging)
+            with self._merge_lock:
+                self._query("replacing the budgets", sql)
         return len(records)
 
     def totals(self) -> list[LandedTotal]:

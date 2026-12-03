@@ -1,5 +1,5 @@
-"""The adapters the settings ask for: the accounts, the connectors, the landing tables, the raw
-archive and the HTTP clients. This module is the one place that knows every adapter; the use
+"""The adapters the settings ask for: the accounts and budgets, the connectors, the landing tables,
+the raw archive and the HTTP clients. This module is the one place that knows every adapter; the use
 cases get theirs passed in."""
 
 from collections.abc import Callable
@@ -12,8 +12,9 @@ from adspend.connectors.http import Http, RetryPolicy
 from adspend.connectors.meta import MetaSource
 from adspend.connectors.tiktok import TikTokSource
 from adspend.core.accounts import parse_accounts
+from adspend.core.budgets import parse_budgets_csv
 from adspend.core.errors import ConfigError
-from adspend.core.models import Client
+from adspend.core.models import Budget, Client
 from adspend.core.platforms import Platform
 from adspend.core.ports import CampaignSource, LandingSink, RawArchive
 from adspend.settings import Settings
@@ -30,6 +31,15 @@ def clients(settings: Settings) -> tuple[Client, ...]:
     except OSError as e:
         raise ConfigError(f"cannot read the accounts file {path}: {e.strerror}") from e
     return parse_accounts(text, source=str(path))
+
+
+def budgets(settings: Settings) -> tuple[Budget, ...]:
+    path = settings.budgets_file
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as e:
+        raise ConfigError(f"cannot read the budgets file {path}: {e.strerror}") from e
+    return parse_budgets_csv(text, source=str(path))
 
 
 def build_sources(

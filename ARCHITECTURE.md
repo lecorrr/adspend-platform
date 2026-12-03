@@ -52,15 +52,18 @@ depends on test doubles.
 6. The rows are checked: this account, inside the window, the account's currency, each
    campaign and day once. Then the window is deleted and inserted in one transaction.
 7. The run prints one line per account and exits with 1 if any account failed.
-8. `make transform` runs dbt on the same warehouse: source tests, the staging views, the
+8. The budgets, read from `ADSPEND_BUDGETS_FILE` and checked before anything lands, replace the
+   ones in `landing_budget` as a whole, in one transaction.
+9. `make transform` runs dbt on the same warehouse: source tests, the staging views, the
    conversion at each day's NBU rate, the fact table and the reports, each followed by its
    tests. A failed test stops what depends on it.
 
 `adspend daily`, the command the Cloud Run job runs, does all of this in one go: it checks that
-dbt and the project are there, lands the data (in synthetic mode 120 days from the fake platforms
-in process; in live mode the rates and every account's lookback), then runs `dbt build` as of the
-same Kyiv day, passing dbt the warehouse settings even when they came from a file. Each step runs
-even when the one before it failed, and the exit status says whether anything did.
+dbt and the project are there and reads the accounts and the budgets, lands the data (in
+synthetic mode 120 days from the fake platforms in process; in live mode the rates and every
+account's lookback) and the budgets, then runs `dbt build` as of the same Kyiv day, passing dbt
+the warehouse settings even when they came from a file. Each step runs even when the one before
+it failed, and the exit status says whether anything did.
 
 ## The landing contract
 
@@ -95,7 +98,8 @@ flowchart LR
     fct --> cpm[client_platform_months]
     fct --> cm[client_months]
     fct --> pace[client_pacing]
-    budgets[(budgets seed)] --> pace
+    lb[(landing_budget)] --> sb[stg_budgets]
+    sb --> pace
 ```
 
 - The staging views convert integer micros to currency units by multiplying by a decimal, so

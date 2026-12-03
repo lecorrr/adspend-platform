@@ -1,6 +1,6 @@
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -18,6 +18,7 @@ from adspend.core.errors import AuthError, ConfigError, StorageError
 from adspend.core.models import (
     AccountInfo,
     AdAccount,
+    Budget,
     CampaignDay,
     Client,
     Fetch,
@@ -28,7 +29,13 @@ from adspend.core.models import (
 )
 from adspend.core.platforms import Platform
 from adspend.core.ports import CampaignSource
-from adspend.ingest import ingest_accounts, ingest_fx, lookback_windows, trailing_windows
+from adspend.ingest import (
+    ingest_accounts,
+    ingest_budgets,
+    ingest_fx,
+    lookback_windows,
+    trailing_windows,
+)
 from adspend.storage.duckdb_landing import DuckDBLanding
 from adspend.storage.raw_archive import LocalRawArchive
 from adspend.synthetic import SyntheticAds
@@ -80,6 +87,7 @@ class MemoryArchive:
 class MemorySink:
     windows: dict[str, list[CampaignDay]] = field(default_factory=dict)
     rates: list[FxRate] = field(default_factory=list)
+    budgets: list[Budget] = field(default_factory=list)
 
     def replace_window(
         self, run: Run, account: AdAccount, window: DateWindow, rows: Sequence[CampaignDay]
@@ -90,6 +98,10 @@ class MemorySink:
     def replace_fx(self, run: Run, window: DateWindow, rates: Sequence[FxRate]) -> int:
         self.rates = list(rates)
         return len(rates)
+
+    def replace_budgets(self, run: Run, budgets: Sequence[Budget]) -> int:
+        self.budgets = list(budgets)
+        return len(budgets)
 
     def totals(self) -> list[LandedTotal]:
         return []
@@ -321,3 +333,28 @@ async def test_every_micro_of_spend_lands_exactly(
         p.relative_to(tmp_path / "raw").parts[0] for p in (tmp_path / "raw").rglob("*.gz")
     )
     assert archived == ["google_ads"] * 3 + ["meta"] * 3 + ["nbu"] + ["tiktok"] * 2
+
+
+def test_budgets_are_replaced_and_counted_per_client() -> None:
+    sink = MemorySink()
+    budgets = [
+        Budget("acme", date(2026, 11, 1), 1),
+        Budget("acme", date(2026, 12, 1), 2),
+        Budget("beta", date(2026, 12, 1), 3),
+    ]
+
+    result = ingest_budgets(RUN, budgets, sink)
+
+    assert (result.rows, result.clients, result.error) == (3, 2, None)
+    assert sink.budgets == budgets
+
+
+def test_a_warehouse_failure_on_the_budgets_is_reported() -> None:
+    class Refusing(MemorySink):
+        def replace_budgets(self, run: Run, budgets: Sequence[Budget]) -> int:
+            raise StorageError("BigQuery: replacing the budgets failed: 503")
+
+    result = ingest_budgets(RUN, [Budget("acme", date(2026, 12, 1), 1)], Refusing())
+
+    assert result.error == "BigQuery: replacing the budgets failed: 503"
+    assert result.rows == 0

@@ -5,6 +5,7 @@
 !LICENSE
 !src/
 !config/accounts.synthetic.toml
+!config/budgets.synthetic.csv
 !transform/
 transform/target/
 transform/logs/
