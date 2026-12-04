@@ -1,5 +1,9 @@
 import os
-from collections.abc import AsyncIterator
+import socket
+import threading
+import time
+from collections.abc import AsyncIterator, Iterator
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import httpx
@@ -66,6 +70,54 @@ def eval_warehouse(tmp_path_factory: pytest.TempPathFactory) -> Path:
     built = transform.run(transform.build_command(settings, EVAL_AS_OF), settings)
     assert built == 0, "dbt could not build the eval warehouse; its output is above"
     return settings.data_dir / "analytics.duckdb"
+
+
+@dataclass
+class McpServer:
+    """The warehouse's MCP server on a local port, and the Authorization header of each request
+    it was sent, so a test can see what a caller proved."""
+
+    url: str
+    authorizations: list[str] = field(default_factory=list)
+
+
+@pytest.fixture(scope="session")
+def warehouse_mcp(eval_warehouse: Path) -> Iterator[McpServer]:
+    """The eval warehouse's tools on a free local port, stateless and with JSON answers, as
+    `adspend mcp --http` serves them; its URL ends in /mcp. Served by uvicorn in a thread."""
+    import uvicorn
+    from starlette.types import Receive, Scope, Send
+
+    from adspend.storage.duckdb_warehouse import DuckDBWarehouse
+    from adspend.warehouse_tools import build_server
+
+    tools = build_server(DuckDBWarehouse(eval_warehouse)).streamable_http_app(
+        stateless_http=True, json_response=True, host="127.0.0.1"
+    )
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    served = McpServer(f"http://127.0.0.1:{port}/mcp")
+
+    async def recording(scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http":
+            headers = dict(scope["headers"])
+            served.authorizations.append(headers.get(b"authorization", b"").decode())
+        await tools(scope, receive, send)
+
+    server = uvicorn.Server(
+        uvicorn.Config(recording, host="127.0.0.1", port=port, log_level="warning", lifespan="on")
+    )
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 10
+    while not server.started:
+        if time.monotonic() > deadline or not thread.is_alive():
+            pytest.fail("the MCP server did not start")
+        time.sleep(0.05)
+    yield served
+    server.should_exit = True
+    thread.join(timeout=10)
 
 
 @pytest.fixture(scope="session")

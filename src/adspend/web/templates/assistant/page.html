@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% load assistant_display %}
+{% block title %}Assistant · adspend{% endblock %}
+{% block content %}
+  <h1>Assistant</h1>
+  <p class="lede">Ask about clients' spend, results, budgets and pacing, in Ukrainian or English.
+    An AI model, Gemini, answers from the warehouse through read-only tools. It can be wrong:
+    check a figure that matters on the pacing and client pages. Questions and answers are kept,
+    with how each was answered.</p>
+
+  {% if not ready %}
+    <p class="empty">The assistant is not set up here: it needs the warehouse's MCP server and a
+      Gemini key. docs/setup/assistant.md says how.</p>
+  {% endif %}
+
+  <div class="chat">
+    <section class="conversation" aria-label="Conversation">
+      {% for exchange in exchanges %}
+        <article class="exchange" id="q{{ exchange.pk }}">
+          <p class="question">{{ exchange.question }}</p>
+          {% if exchange.answer %}
+            <div class="answer">{{ exchange.answer|linebreaksbr }}</div>
+          {% endif %}
+          {% if exchange.unsupported %}
+            <p class="warning">Not found in what the tools returned: {{ exchange.unsupported|join:", " }}.
+              It may be the assistant's own arithmetic; check it before using it.</p>
+          {% endif %}
+          {% if exchange.error %}<p class="error">{{ exchange.error }}</p>{% endif %}
+          {% if exchange.status == "pending" and exchange.asked_at < lost_before %}
+            <p class="error">No answer came back for this question. Ask it again.</p>
+          {% endif %}
+          <p class="meta">
+            <span class="tag tag-{{ exchange.status }}">{{ exchange.get_status_display }}</span>
+            {% if exchange.model %}{{ exchange.model }}, {{ exchange.ms|seconds }}{% endif %}
+          </p>
+          {% if exchange.tools or exchange.model %}
+            <details>
+              <summary>How this was answered</summary>
+              {% if exchange.tools %}
+                <ol class="tools">
+                  {% for tool in exchange.tools %}
+                    <li><code>{{ tool.name }}({{ tool.arguments|arguments }})</code>
+                      {% if not tool.ok %}<span class="error">failed: {{ tool.error }}</span>{% endif %}
+                      <span class="muted">{{ tool.ms }} ms</span></li>
+                  {% endfor %}
+                </ol>
+              {% endif %}
+              <p class="muted">Prompt {{ exchange.prompt_version }}; {{ exchange.model_calls }}
+                model call{{ exchange.model_calls|pluralize }}; tokens: {{ exchange.input_tokens }} in,
+                {{ exchange.output_tokens }} out, {{ exchange.thinking_tokens }} thinking.</p>
+            </details>
+          {% endif %}
+        </article>
+      {% empty %}
+        <p class="empty">A new conversation. A follow-up question can lean on the ones before it,
+          such as "And in October?"</p>
+      {% endfor %}
+
+      <form method="post" action="{% url 'ask' %}" class="stacked">
+        {% csrf_token %}
+        {{ form.conversation }}
+        <div>
+          <label for="{{ form.question.id_for_label }}">Your question</label>
+          {{ form.question }}
+          <span class="helptext">Up to 1000 characters. An answer takes a few seconds, rarely
+            more than half a minute.
+            {{ allowance.left }} of {{ allowance.limit }} questions left today.</span>
+        </div>
+        <div class="actions">
+          <button type="submit"{% if not ready or not allowance.left %} disabled{% endif %}>Ask</button>
+          {% if current %}<a href="{% url 'assistant' %}">New conversation</a>{% endif %}
+        </div>
+      </form>
+    </section>
+
+    <nav class="recent" aria-label="Your conversations">
+      <h2>Your conversations</h2>
+      {% if recent %}
+        <ul class="plain">
+          {% for conversation in recent %}
+            <li><a href="{{ conversation.get_absolute_url }}"{% if conversation == current %} aria-current="page"{% endif %}>{{ conversation.title }}</a>
+              <span class="muted">{{ conversation.started_at|date:"j M H:i" }}</span></li>
+          {% endfor %}
+        </ul>
+      {% else %}
+        <p class="muted">None yet.</p>
+      {% endif %}
+    </nav>
+  </div>
+{% endblock %}

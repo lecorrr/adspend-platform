@@ -15,6 +15,7 @@
         <a href="{% url 'dashboard' %}"{% if section == "pacing" %} aria-current="page"{% endif %}>Pacing</a>
         <a href="{% url 'clients' %}"{% if section == "clients" %} aria-current="page"{% endif %}>Clients</a>
         <a href="{% url 'alerts' %}"{% if section == "alerts" %} aria-current="page"{% endif %}>Alerts</a>
+        {% if perms.assistant.add_exchange %}<a href="{% url 'assistant' %}"{% if section == "assistant" %} aria-current="page"{% endif %}>Assistant</a>{% endif %}
         {% if user.is_staff %}<a href="{% url 'admin:index' %}">Admin</a>{% endif %}
       </nav>
       <div class="who">

@@ -10,6 +10,8 @@ import httpx2
 
 from adspend.assistant.types import Json, Reply, ToolCall, ToolResult, ToolSpec, Turn, Usage
 
+SPEND: Json = {"months": [{"client_id": "kvitka", "month": "2026-11-01", "spend_uah": "530660.29"}]}
+
 # One turn of a script: given the question and the results of the last turn, the next reply.
 type Script = Callable[[str, Sequence[ToolResult]], Reply]
 
@@ -101,3 +103,24 @@ def gemini_error(status: int, message: str, *details: dict[str, Any]) -> httpx2.
         status,
         json={"error": {"code": status, "message": message, "details": list(details)}},
     )
+
+
+@dataclass
+class FakeToolbox:
+    """Two data tools: a call answers with SPEND, or fails for the client acme."""
+
+    calls: list[ToolCall] = field(default_factory=list)
+    specs_listed: int = 0
+
+    async def specs(self) -> tuple[ToolSpec, ...]:
+        self.specs_listed += 1
+        return (
+            ToolSpec("list_clients", "The clients.", {"type": "object", "properties": {}}),
+            ToolSpec("monthly_report", "Months.", {"type": "object", "properties": {}}),
+        )
+
+    async def call(self, call: ToolCall) -> ToolResult:
+        self.calls.append(call)
+        if call.arguments.get("client_ids") == ["acme"]:
+            return ToolResult(call, ok=False, content="no client has the id 'acme'")
+        return ToolResult(call, ok=True, content=SPEND, ms=12)

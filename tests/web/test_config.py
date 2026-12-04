@@ -103,6 +103,69 @@ def test_without_its_secrets_the_app_does_not_start(
     assert "ADSPEND_WEB_DATABASE_URL: Field required" in str(raised.value)
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://adspend-mcp-870444657096.us-central1.run.app/mcp",
+        "http://localhost:8090/mcp",
+        "http://127.0.0.1:8090/mcp",
+        "http://adspend-mcp:8090/mcp",
+    ],
+)
+def test_the_mcp_server_is_https_or_on_this_machine_or_network(
+    monkeypatch: pytest.MonkeyPatch, url: str
+) -> None:
+    monkeypatch.setenv("ADSPEND_WEB_SECRET_KEY", KEY)
+    monkeypatch.setenv("ADSPEND_WEB_DATABASE_URL", "postgresql://u@h/d")
+    monkeypatch.setenv("ADSPEND_WEB_ASSISTANT_MCP_URL", url)
+    monkeypatch.setenv("ADSPEND_WEB_GEMINI_API_KEY", "AIza-not-a-real-key")
+
+    assistant = WebSettings(_env_file=None).assistant()
+
+    assert assistant.ready
+    assert assistant.mcp_url == url
+    assert assistant.gemini is not None
+    assert "AIza" not in repr(assistant)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://mcp.example.com/mcp",
+        "http://10.0.0.5:8090/mcp",
+        "ftp://adspend-mcp/mcp",
+        "https://adspend-mcp/mcp?token=x",
+    ],
+)
+def test_plain_http_to_another_host_is_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, url: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ADSPEND_WEB_SECRET_KEY", KEY)
+    monkeypatch.setenv("ADSPEND_WEB_DATABASE_URL", "postgresql://u@h/d")
+    monkeypatch.setenv("ADSPEND_WEB_ASSISTANT_MCP_URL", url)
+
+    with pytest.raises(ConfigError, match=r"ADSPEND_WEB_ASSISTANT_MCP_URL: .*the MCP server is"):
+        load_web_settings()
+
+
+def test_without_a_key_or_a_server_the_assistant_is_not_ready(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ADSPEND_WEB_SECRET_KEY", KEY)
+    monkeypatch.setenv("ADSPEND_WEB_DATABASE_URL", "postgresql://u@h/d")
+    monkeypatch.setenv("ADSPEND_WEB_ASSISTANT_MCP_URL", "http://adspend-mcp:8090/mcp")
+
+    without_key = WebSettings(_env_file=None).assistant()
+    monkeypatch.setenv("ADSPEND_WEB_GEMINI_API_KEY", "AIza-not-a-real-key")
+    monkeypatch.setenv("ADSPEND_WEB_ASSISTANT_MCP_URL", "")
+    without_server = WebSettings(_env_file=None).assistant()
+
+    assert (without_key.ready, without_key.gemini) == (False, None)
+    assert not without_server.ready
+    assert (without_server.daily_questions, without_server.daily_total) == (30, 150)
+
+
 @pytest.fixture
 def production(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[ModuleType]:
     """The settings module evaluated again as Cloud Run configures it; the running Django keeps

@@ -103,7 +103,33 @@ button { font: inherit; font-weight: 600; padding: 0.45rem 0.9rem; border: 0; bo
 button.link { padding: 0; background: none; color: var(--accent); font-weight: 400; text-decoration: underline; }
 .errorlist { color: var(--over); margin: 0; padding-left: 1rem; }
 
+.muted { color: var(--muted); font-size: 0.85rem; }
+.warning { color: var(--under); background: var(--under-wash); padding: 0.4rem 0.6rem; border-radius: 4px; font-size: 0.9rem; }
+button:disabled { background: var(--muted); cursor: not-allowed; }
+
+.chat { display: grid; grid-template-columns: minmax(0, 1fr) 18rem; gap: 1.5rem; align-items: start; }
+.conversation { display: flex; flex-direction: column; gap: 1rem; }
+.exchange { background: var(--paper); border: 1px solid var(--line); border-radius: 6px; padding: 0.9rem 1.1rem; }
+.exchange .question { margin: 0 0 0.6rem; font-weight: 600; white-space: pre-wrap; }
+.exchange .answer { margin: 0 0 0.5rem; }
+.exchange .meta { margin: 0.4rem 0 0; color: var(--muted); font-size: 0.85rem; }
+.exchange details { margin-top: 0.4rem; font-size: 0.88rem; }
+.exchange summary { color: var(--accent); cursor: pointer; }
+ol.tools { margin: 0.4rem 0; padding-left: 1.3rem; }
+ol.tools code { white-space: pre-wrap; word-break: break-word; }
+.tag-answered { color: var(--on-track); background: var(--on-track-wash); }
+.tag-not_in_data, .tag-out_of_scope { color: var(--under); background: var(--under-wash); }
+.tag-incomplete, .tag-failed { color: var(--over); background: var(--over-wash); }
+.recent h2 { margin-top: 0; }
+.recent li .muted { display: block; }
+.recent a[aria-current="page"] { font-weight: 600; color: var(--ink); }
+form.stacked textarea { min-height: 4.5rem; }
+
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+@media (max-width: 56rem) {
+  .chat { grid-template-columns: minmax(0, 1fr); }
+}
 
 @media (max-width: 40rem) {
   main { padding: 1rem; }

@@ -1,9 +1,9 @@
 """The three roles, as Django groups that every migrate brings up to date.
 
-- Viewers read everything.
+- Viewers read everything and ask the assistant.
 - Account managers also set budgets and handle alerts, for the clients they manage.
-- Leads do that for every client and keep the clients and ad accounts in the admin; they also
-  need staff status to open it.
+- Leads do that for every client and keep the clients and ad accounts in the admin, where they
+  can also read every question put to the assistant; they need staff status to open it.
 """
 
 from typing import Any
@@ -23,6 +23,7 @@ _VIEW = (
     "clients.view_monthlybudget",
     "pacing.view_pacingsnapshot",
     "pacing.view_pacingalert",
+    "assistant.add_exchange",
 )
 _MANAGE = ("clients.add_monthlybudget", "clients.change_monthlybudget", "pacing.change_pacingalert")
 _LEAD = (
@@ -31,10 +32,11 @@ _LEAD = (
     "clients.change_client",
     "clients.add_adaccount",
     "clients.change_adaccount",
+    "assistant.view_exchange",
 )
 ROLES = {VIEWERS: _VIEW, MANAGERS: _VIEW + _MANAGE, LEADS: _VIEW + _MANAGE + _LEAD}
 # The last app whose permissions the roles use; its post_migrate comes after the others'.
-_LAST_APP = "adspend.web.pacing"
+_LAST_APP = "adspend.web.assistant"
 
 
 def ensure_roles(sender: AppConfig, using: str = DEFAULT_DB_ALIAS, **kwargs: Any) -> None:

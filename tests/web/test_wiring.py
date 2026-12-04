@@ -46,7 +46,7 @@ def test_a_role_that_names_a_permission_no_model_has_stops_migrate(
     monkeypatch.setattr(roles, "ROLES", {"Odd": ("clients.fly_client",)})
 
     with pytest.raises(ImproperlyConfigured, match=r"clients\.fly_client"):
-        roles.ensure_roles(apps.get_app_config("pacing"))
+        roles.ensure_roles(apps.get_app_config("assistant"))
 
 
 def test_a_page_without_a_signed_in_user_is_refused() -> None:

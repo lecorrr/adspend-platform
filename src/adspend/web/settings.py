@@ -36,6 +36,8 @@ INSTALLED_APPS = [
     "axes",
     "adspend.web.clients",
     "adspend.web.pacing",
+    # Last: the roles take its permissions, so its post_migrate has to come after the others'.
+    "adspend.web.assistant",
 ]
 
 MIDDLEWARE = [
@@ -159,6 +161,7 @@ ADSPEND_PROXIES = _web.proxies
 ADSPEND_API_AUDIENCE = _web.api_audience
 ADSPEND_API_CALLERS = frozenset(_web.api_callers)
 ADSPEND_API_TOKEN = _web.api_token.get_secret_value()
+ADSPEND_ASSISTANT = _web.assistant()
 
 LOGGING = {
     "version": 1,

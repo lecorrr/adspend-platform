@@ -2,47 +2,17 @@
 the way the app reaches the server on Cloud Run."""
 
 import json
-import socket
-import threading
-import time
-from collections.abc import Iterator
-from pathlib import Path
 
 import pytest
-import uvicorn
 
 from adspend.assistant.mcp_tools import connect
 from adspend.assistant.types import ToolCall
 from adspend.core.errors import ConfigError, ConnectorError
-from adspend.storage.duckdb_warehouse import DuckDBWarehouse
-from adspend.warehouse_tools import build_server
+from tests.conftest import McpServer
 
 
-@pytest.fixture(scope="module")
-def served(eval_warehouse: Path) -> Iterator[str]:
-    """The tools on a free local port, stateless and with JSON answers, as `adspend mcp --http`
-    serves them."""
-    app = build_server(DuckDBWarehouse(eval_warehouse)).streamable_http_app(
-        stateless_http=True, json_response=True, host="127.0.0.1"
-    )
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
-    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
-    deadline = time.monotonic() + 10
-    while not server.started:
-        if time.monotonic() > deadline:
-            pytest.fail("the MCP server did not start")
-        time.sleep(0.05)
-    yield f"http://127.0.0.1:{port}"
-    server.should_exit = True
-    thread.join(timeout=10)
-
-
-async def test_the_tools_are_listed_and_called_over_http(served: str) -> None:
-    async with connect(f"{served}/mcp", headers={"Authorization": "Bearer x"}) as toolbox:
+async def test_the_tools_are_listed_and_called_over_http(warehouse_mcp: McpServer) -> None:
+    async with connect(warehouse_mcp.url, headers={"Authorization": "Bearer x"}) as toolbox:
         specs = await toolbox.specs()
         result = await toolbox.call(ToolCall("pacing", {"client_ids": ["kvitka"]}))
         failed = await toolbox.call(ToolCall("pacing", {"client_ids": ["acme"]}))
@@ -53,6 +23,7 @@ async def test_the_tools_are_listed_and_called_over_http(served: str) -> None:
     assert '"spend_to_date_uah": "67735.03"' in json.dumps(result.content)
     assert not failed.ok
     assert "no client has the id 'acme'" in str(failed.content)
+    assert warehouse_mcp.authorizations[-1] == "Bearer x"
 
 
 async def _list_then_fail(url: str) -> None:
@@ -61,13 +32,18 @@ async def _list_then_fail(url: str) -> None:
         raise ConfigError("the question's own")
 
 
-async def test_an_error_of_the_question_itself_comes_out_as_it_was(served: str) -> None:
+async def test_an_error_of_the_question_itself_comes_out_as_it_was(
+    warehouse_mcp: McpServer,
+) -> None:
     with pytest.raises(ConfigError, match="the question's own"):
-        await _list_then_fail(f"{served}/mcp")
+        await _list_then_fail(warehouse_mcp.url)
 
 
-async def test_a_path_with_no_server_behind_it_is_a_connector_error(served: str) -> None:
+async def test_a_path_with_no_server_behind_it_is_a_connector_error(
+    warehouse_mcp: McpServer,
+) -> None:
+    elsewhere = warehouse_mcp.url.replace("/mcp", "/nothing-here")
     with pytest.raises(ConnectorError, match="the warehouse's MCP server") as raised:
-        await _list_then_fail(f"{served}/nothing-here")
+        await _list_then_fail(elsewhere)
 
-    assert f"{served}/nothing-here" in str(raised.value)
+    assert elsewhere in str(raised.value)

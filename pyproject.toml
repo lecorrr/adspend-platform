@@ -47,8 +47,9 @@ assistant = [
     "mcp>=2.3,<3",
 ]
 
-# The app on Cloud Run: clients, budgets, pacing and alerts, on Postgres.
+# The app on Cloud Run: clients, budgets, pacing and alerts on Postgres, and the assistant's page.
 web = [
+    "adspend-platform[assistant]",
     "argon2-cffi>=25.1,<26",
     "django>=6.1.4,<6.2",
     "django-axes>=9.1,<10",
@@ -271,9 +272,13 @@ forbidden_modules = [
 ]
 
 [[tool.importlinter.contracts]]
-name = "Inside the app: the API and the pages over pacing over clients"
+name = "Inside the app: the API and the pages over pacing and the assistant, over clients"
 type = "layers"
-layers = ["adspend.web.api | adspend.web.pages", "adspend.web.pacing", "adspend.web.clients"]
+layers = [
+    "adspend.web.api | adspend.web.pages",
+    "adspend.web.pacing | adspend.web.assistant",
+    "adspend.web.clients",
+]
 
 [[tool.importlinter.contracts]]
 name = "The assistant reaches the warehouse only through MCP"

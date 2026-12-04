@@ -21,6 +21,14 @@ os.environ.update(
         "ADSPEND_WEB_API_CALLERS": "",
         "ADSPEND_WEB_API_TOKEN": "",
         "ADSPEND_WEB_STATIC_MANIFEST": "false",
+        # The assistant is not set up unless a test sets it up.
+        "ADSPEND_WEB_ASSISTANT_MCP_URL": "",
+        "ADSPEND_WEB_ASSISTANT_MCP_AUDIENCE": "",
+        "ADSPEND_WEB_GEMINI_API_KEY": "",
+        "ADSPEND_WEB_GEMINI_MODEL": "gemini-3.5-flash-lite",
+        "ADSPEND_WEB_GEMINI_THINKING": "low",
+        "ADSPEND_WEB_ASSISTANT_DAILY_QUESTIONS": "30",
+        "ADSPEND_WEB_ASSISTANT_DAILY_TOTAL": "150",
     }
 )
 

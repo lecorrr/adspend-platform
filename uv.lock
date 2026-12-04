@@ -58,6 +58,8 @@ web = [
     { name = "django-stubs-ext" },
     { name = "google-auth" },
     { name = "gunicorn" },
+    { name = "httpx2" },
+    { name = "mcp" },
     { name = "psycopg", extra = ["binary"] },
     { name = "requests" },
     { name = "whitenoise" },
@@ -80,6 +82,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "adspend-platform", extras = ["assistant"], marker = "extra == 'web'" },
     { name = "argon2-cffi", marker = "extra == 'web'", specifier = ">=25.1,<26" },
     { name = "dbt-bigquery", marker = "extra == 'transform-bigquery'", specifier = ">=1.12.4,<1.13" },
     { name = "dbt-core", marker = "extra == 'transform'", specifier = ">=1.12.7,<1.13" },
