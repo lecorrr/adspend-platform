@@ -1,0 +1,138 @@
+# Alerts in Telegram
+
+When a client's pacing alert opens or resolves, the app can tell a Telegram chat. The app keeps
+a notice of each change, its relay posts the notices to n8n signed, and n8n's workflow sends them
+to the chat:
+
+```mermaid
+flowchart LR
+    job[The daily run] -- pacing --> app[The app: alerts open and resolve]
+    app -- notice, same transaction --> outbox[(Notices)]
+    outbox --> relay[Relay: adspend-web relay_alerts]
+    relay -- JWT, HS256 --> n8n[n8n: check, then post]
+    n8n --> telegram[Telegram chat]
+```
+
+It runs where n8n runs, on this machine in Docker; the app on Google Cloud keeps its alerts on
+its pages. [Decision record 8](../adr/0008-alerts-to-telegram-through-n8n.md) explains why, and
+[n8n/](../../n8n) holds the workflow and its setup.
+
+A message reads like this:
+
+> ⚠️ **Nordic Gear is over budget in November 2026**
+> Through 20 November it has spent 121.2 % of what its budget's pace expects by then.
+
+> ✅ **Nordic Gear: the over budget alert for November 2026 is resolved**
+> Back on track as of 24 November.
+
+## 1. A bot and its chat
+
+1. In Telegram, open [@BotFather](https://t.me/BotFather), send `/newbot`, and give the bot a
+   name and a username that ends in `bot`. BotFather answers with the bot's token, such as
+   `123456789:AA...`. Anyone with it can act as the bot, so it goes into `.env` and nowhere else.
+2. Choose where the messages go. For yourself, open the new bot and press **Start**: a bot can
+   only write to someone who wrote to it first. For a team, add the bot to the group and send a
+   message there that mentions it, `@your_bot hello`.
+3. Find the chat's number. With the token in `.env` as `ADSPEND_TELEGRAM_BOT_TOKEN`, this asks
+   Telegram for the bot's recent messages and prints each chat's number and name, without the
+   token reaching the screen or the shell's history:
+
+```sh
+(set -a && . ./.env && curl --silent "https://api.telegram.org/bot${ADSPEND_TELEGRAM_BOT_TOKEN}/getUpdates") | python3 -c 'import json, sys; [print(u["message"]["chat"]["id"], u["message"]["chat"].get("title") or u["message"]["chat"].get("username")) for u in json.load(sys.stdin)["result"] if "message" in u]'
+```
+
+A person's chat is a positive number, a group's a negative one. If it prints nothing, send the
+bot another message and run it again.
+
+## 2. The settings
+
+In `.env`:
+
+```sh
+ADSPEND_TELEGRAM_BOT_TOKEN=<the token>
+ADSPEND_TELEGRAM_CHAT_ID=<the chat's number>
+ADSPEND_WEB_ALERTS_SECRET=<a key, as below>
+```
+
+The key signs every notice, and n8n checks each against it: 32 characters or more, made with
+
+```sh
+python3 -c 'import secrets; print(secrets.token_urlsafe(32))'
+```
+
+The key is what turns the alerts on in the app: from then on each alert that opens or resolves
+leaves a notice. Without it, nothing is kept or sent.
+
+## 3. Start it
+
+With the app in Docker, everything at once: Postgres, the migration, the app, n8n with its
+workflow, and the relay:
+
+```sh
+make alerts-up
+```
+
+With the app from `make web` instead, start n8n in Docker:
+
+```sh
+make n8n-up
+```
+
+and the relay in another terminal; it finds n8n on `http://127.0.0.1:5678` unless
+`ADSPEND_WEB_ALERTS_URL` says otherwise, and runs until Ctrl+C:
+
+```sh
+make relay
+```
+
+n8n's first start runs `n8n-setup`, which stores the key and the token as n8n credentials and
+publishes the workflow with the chat filled in. Its output says so, or names the setting that is
+missing:
+
+```sh
+docker compose --profile alerts logs n8n-setup
+```
+
+## 4. See it work
+
+Let the daily run take its clients from the app and send it the pacing, as
+[The app](../../README.md#the-app) describes. Early in a month the demo's clients are usually on
+their budgets' pace, so make one fall off it: on Kvitka Flowers' page, set this month's budget to
+100,000, then run the daily job again:
+
+```sh
+uv run adspend daily
+```
+
+It ends with `alerts 1 opened`, and the chat gets the message within seconds. Set the budget back
+to 650,000 and run the job once more: `1 resolved`, and a second message. In n8n's editor on
+[http://127.0.0.1:5678](http://127.0.0.1:5678), which asks for an owner account the first time,
+the workflow **adspend: pacing alerts to Telegram** lists each run. In the app's admin, leads see
+every notice under **Alert notices**: when it was sent, or how often it was tried and why it
+failed.
+
+## Changing the bot, the chat or the key
+
+Edit `.env`, then recreate n8n, which runs the setup again before n8n starts:
+
+```sh
+docker compose --profile alerts up --detach --wait --force-recreate n8n
+```
+
+A new key also has to reach the app and the relay: restart `make web` and `make relay`, or run
+`make alerts-up` again.
+
+## When a message does not arrive
+
+The relay prints a line for every round that sent or failed something, and the admin keeps the
+last error of each notice. A notice that fails waits 30 seconds, then twice as long each time,
+and is given up after eight tries.
+
+| The relay or the admin says | What it means |
+| --- | --- |
+| Nothing at all | The app has no `ADSPEND_WEB_ALERTS_SECRET`, so it keeps no notices, or the relay is not running. |
+| n8n could not be reached | n8n is not running: `make n8n-up`, or `docker compose --profile alerts ps`. |
+| n8n answered 403: invalid signature | The app and n8n have different keys: recreate n8n as above, and restart the app and the relay. |
+| n8n answered 403: jwt expired | The machine's clock is off by minutes; a token is valid for five. |
+| n8n answered 404 | The workflow is not published: read `n8n-setup`'s log. |
+| n8n answered 500 | Telegram refused the message: a wrong chat number, a bot that is not in the group or was blocked, or a wrong token. n8n's editor shows the run with Telegram's answer. |

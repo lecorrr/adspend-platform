@@ -36,7 +36,7 @@ function settings() {
     chatId: setting(
       "TELEGRAM_CHAT_ID",
       /^(-?\d+|@[A-Za-z0-9_]{5,})$/,
-      "the chat's number (a group's starts with -100) or a channel's @name",
+      "the chat's number (a group's is negative) or a channel's @name",
     ),
     baseUrl: setting(
       "TELEGRAM_BASE_URL",

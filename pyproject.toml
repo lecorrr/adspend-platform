@@ -1,6 +1,6 @@
 [project]
 name = "adspend-platform"
-version = "0.5.0"
+version = "0.6.0"
 description = "Daily ad spend and results from Google Ads, Meta and TikTok for a marketing agency: connectors, a BigQuery warehouse, budget pacing, billing and an assistant on Google Cloud."
 readme = "README.md"
 license = "MIT"

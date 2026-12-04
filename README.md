@@ -9,11 +9,12 @@ recent days in a single transaction, so a run can be repeated at any time and co
 arrive late are picked up. dbt models turn the landed days into spend in hryvnias, monthly
 client reports and budget pacing, on a local DuckDB file or on BigQuery.
 
-This is the fifth milestone of a platform on Google Cloud: it runs there every morning, set up
+This is the sixth milestone of a platform on Google Cloud: it runs there every morning, set up
 by Terraform and deployed from GitHub Actions without key files; a Django app keeps the clients,
-their budgets, their contracts and the pacing alerts; and once a month the spend becomes draft
-invoices in ERPNext. An assistant with MCP tools is still to come. The [roadmap](#roadmap) says
-what is built and what comes next.
+their budgets, their contracts and the pacing alerts, and tells a Telegram chat through n8n when
+an alert opens or resolves; once a month the spend becomes draft invoices in ERPNext; and an
+assistant answers questions about the warehouse with Gemini, through read-only MCP tools, measured
+by an eval set. The [roadmap](#roadmap) says what is built and what comes next.
 
 - Google Ads API v26 (GAQL over the REST search stream), Meta Marketing API v26.0 (campaign
   insights with cursor paging) and TikTok API for Business v1.3 (the integrated report).
@@ -43,6 +44,14 @@ what is built and what comes next.
   platform if the agency bought the media, and a fee that is a share of the spend with a monthly
   minimum), sent as draft sales invoices for an accountant to submit. The run finds the invoice it
   made before, so it can be repeated, and leaves alone what people have touched.
+- An assistant that answers questions about spend, results, budgets and pacing in Ukrainian or
+  English, on a page of the app and from the command line. Gemini calls five read-only tools that
+  an MCP server serves over the dbt models; every figure in an answer is checked against what the
+  tools returned, and the loop caps the turns, tool calls, tokens and time a question may take.
+  53 questions graded by code measure it, 16 of them held out for releases.
+- Alerts in Telegram: an alert that opens or resolves leaves a notice in the app's database in
+  the same transaction, and a relay posts it, signed as a JWT, to an n8n workflow that sends it
+  to the chat, trying again until it arrives. CI checks the whole path with the real n8n.
 - A local fake of all four APIs with deterministic synthetic data, because sandbox ad
   accounts report no metrics. It can inject throttling and server errors.
 - Checks against the real sandboxes and Google Cloud with `make live`.
@@ -72,6 +81,11 @@ flowchart LR
     reports -- a settled month's spend --> bill[Billing]
     app -- contract terms --> bill
     bill -- draft invoices --> erpnext[(ERPNext)]
+    reports -- read-only tools --> mcp[MCP server]
+    mcp --> assistant[Assistant: Gemini]
+    app -- questions --> assistant
+    app -- signed alert notices --> n8n[n8n]
+    n8n --> telegram[Telegram chat]
 ```
 
 For each account the ingest service asks the platform for the account's currency and checks
@@ -80,9 +94,10 @@ checks the rows (this account, inside the window, one currency, each campaign an
 and replaces the window. dbt then converts every day at that day's NBU rate and builds the
 reports. With the app, the run starts by asking it for the clients and budgets and ends by
 sending it the pacing through yesterday. Once a month has settled, `adspend bill` makes each
-client's statement and writes it to ERPNext as a draft. [ARCHITECTURE.md](ARCHITECTURE.md) covers
-the modules, the landing contract, the models, the app, billing, the deployment, the decisions
-and the threat model.
+client's statement and writes it to ERPNext as a draft. The assistant reads the same models
+through an MCP server, and the app's alerts reach Telegram through n8n.
+[ARCHITECTURE.md](ARCHITECTURE.md) covers the modules, the landing contract, the models, the
+app, billing, the assistant, the alerts, the deployment, the decisions and the threat model.
 
 On Google Cloud the same steps run as one command, `adspend daily`, in a Cloud Run job, and the
 app runs as a Cloud Run service:
@@ -96,8 +111,12 @@ flowchart LR
     job -- identity token: clients, budgets, pacing --> web[Cloud Run service: the app]
     people[Account managers] --> web
     web --> neon[(Postgres at Neon)]
+    web -- identity token: tools --> mcp[Cloud Run service: MCP server]
+    mcp -- read only --> bq
+    web -- questions --> gemini[Gemini API]
     release[Release tag on GitHub] -- OIDC, no key --> wif[Workload Identity Federation]
     wif --> registry[(Artifact Registry)]
+    wif -- the job's image --> mcp
     wif -- migrations, then the new revision --> web
     wif -- image by digest --> job
 ```
@@ -185,11 +204,13 @@ spends ahead of or behind the budget's pace.
 | `/clients/` | everyone with a role | Clients with their account manager, active accounts, this month's budget and latest status. |
 | `/clients/<id>/` | everyone with a role | Ad accounts, the contract in words, budgets from three months back to six ahead, the latest month's pacing day by day, the client's alerts. |
 | `/clients/<id>/budgets/<YYYY-MM>/` | the client's account manager, leads | Sets the month's budget; every change is logged with who made it. |
-| `/admin/` | leads with staff status | Clients with their contracts, and ad accounts; budgets, pacing and alerts read-only. |
+| `/assistant/` | everyone with a role | Questions to the assistant in one's own conversations, each answer with how it was reached; 30 a day each. |
+| `/admin/` | leads with staff status | Clients with their contracts, and ad accounts; budgets, pacing, alerts, alert notices and every question to the assistant read-only. |
 
 There are three roles, as Django groups that every `migrate` keeps up to date: **Viewers** read
-everything, **Account managers** also set budgets and handle alerts for the clients in their care,
-and **Leads** do that for every client and keep the clients and ad accounts. An alert opens
+everything and ask the assistant, **Account managers** also set budgets and handle alerts for the
+clients in their care, and **Leads** do that for every client and keep the clients and ad
+accounts. An alert opens
 when a client's pacing is over, under or without a budget, and resolves itself once the newest
 pacing no longer shows it: back on track, changed, without data, or the month ended. Only the
 newest day moves alerts, so a repeated or late run changes nothing.
@@ -242,6 +263,49 @@ are, and for a submitted one the run says whether its amounts still match.
 [docs/setup/erpnext.md](docs/setup/erpnext.md) connects a real ERPNext and covers what each
 outcome means.
 
+## The assistant
+
+Ask it what a client spent, who is off its budget's pace or which campaigns did best, in
+Ukrainian or English. Gemini answers by calling five read-only tools (`list_clients`,
+`monthly_report`, `pacing`, `daily_spend`, `top_campaigns`) that an MCP server serves over the
+dbt models; it never writes SQL. It ends each question with its answer and whether the data had
+one, and code then looks for every figure of the answer in what the tools returned, naming any
+it cannot find. A question may take 6 turns of the model, 12 tool calls and 45 seconds at most.
+
+With a Gemini key in `.env` ([docs/setup/assistant.md](docs/setup/assistant.md) says where to get
+one; its free tier is enough):
+
+```sh
+make ask Q="How much did Kvitka Flowers spend in November 2026?"
+```
+
+It prints the answer, what it took, and any figure it could not find. `make mcp` serves the
+tools over HTTP for the app's page or any MCP client. The eval set asks 53 questions, in both
+languages, of a warehouse built for it, and grades each answer by code: its status, its figures
+against SQL over the models, the names and words it must and must not have. The report gives the
+pass rate with its 95% interval by category, language and who wrote the question, and every
+failure in full:
+
+```sh
+make eval-data    # the eval warehouse, through the real dbt models, as of 4 December 2026
+make eval         # the 37 questions to work with; SPLIT=test for the 16 held out for releases
+```
+
+## Alerts in Telegram
+
+Where the app has the alerts' signing key, each alert that opens or resolves leaves a notice,
+written in the transaction that changed it. `adspend-web relay_alerts` posts the notices one by
+one to an n8n workflow, as a JWT that carries the notice and expires in five minutes; n8n checks
+it and sends the message to a Telegram chat, and a notice that fails is tried again, waiting
+longer each time. Locally, with a bot from BotFather:
+
+```sh
+make alerts-up    # the app, n8n with its workflow, and the relay, in Docker
+```
+
+[docs/setup/alerts.md](docs/setup/alerts.md) makes the bot, finds the chat and covers what each
+failure means. The app on Google Cloud keeps its alerts on its pages.
+
 ## Commands
 
 | Command | What it does |
@@ -256,9 +320,13 @@ outcome means.
 | `adspend fake-ads` | Serves the fake platforms over HTTP. `--failure-rate 0.2` throttles a fifth of the requests. |
 | `adspend erpnext setup` | With an administrator's key, makes what billing needs in ERPNext, and a key for the billing user in `data/erpnext-billing.env`. `--new-key` replaces that key. |
 | `adspend bill` | Last month's drafts in ERPNext, from the warehouse's spend and the clients' contracts: `--month YYYY-MM`, `--dry-run`. |
+| `adspend ask "<question>"` | Asks the assistant: `--trace` shows each tool call, `--mcp-url` uses a running MCP server instead of one in process, `--today` sets the day. |
+| `adspend mcp` | Serves the warehouse's tools over MCP: stdio, or Streamable HTTP on `/mcp` with `--http`, `--host` and `--port` (default `$PORT` or 8090). |
+| `adspend eval` | Runs the eval set on the eval warehouse: `--split dev\|test\|all`, `--case ID`, `--trials N`, `--per-minute N`, `--resume FILE`. |
 | `adspend auth google-ads` | Signs in to Google once and prints the refresh token for `.env`. |
 | `adspend-web migrate` | Brings the app's database up to date, and the three roles with it. |
 | `adspend-web seed_demo` | Loads the clients, ad accounts and budgets from the two files into the app: `--accounts` and `--budgets`. |
+| `adspend-web relay_alerts` | Delivers the alert notices to n8n every few seconds until stopped: `--every SECONDS`, or `--once`. |
 | `adspend-web createsuperuser` | Makes a sign-in with every permission. Other Django commands work too. |
 
 `ingest`, `fx`, `budgets`, `demo`, `daily` and `bill` exit with 1 when an account, the rates,
@@ -311,6 +379,10 @@ Settings come from the environment or `.env` ([.env.example](.env.example) lists
 | `ADSPEND_CONCURRENCY` | `4` | Accounts fetched at the same time. |
 | `ADSPEND_RETRY_ATTEMPTS` | `5` | Tries per request for transient errors. |
 | `ADSPEND_HTTP_TIMEOUT_S` | `60` | Timeout per request. |
+| `ADSPEND_GEMINI__API_KEY` |  | A Gemini API key, for `ask` and `eval`. |
+| `ADSPEND_GEMINI__MODEL` | `gemini-3.5-flash-lite` | The Gemini model. |
+| `ADSPEND_GEMINI__THINKING` | `low` | The model's thinking level; empty for a model without one. |
+| `ADSPEND_GEMINI__TIMEOUT_S` | `60` | Timeout per call to Gemini. |
 
 The app reads its own settings, which the pipeline never sees:
 
@@ -326,6 +398,17 @@ The app reads its own settings, which the pipeline never sees:
 | `ADSPEND_WEB_API_TOKEN` |  | A token of 32 characters or more that a local job may send instead; never set on Cloud Run. |
 | `ADSPEND_WEB_STATIC_MANIFEST` | `true` | Serve the static files collected at build time; `false` serves them from the source. |
 | `ADSPEND_WEB_DEBUG` | `false` | Django's debug pages. Never on a server. |
+| `ADSPEND_WEB_ASSISTANT_MCP_URL` |  | The warehouse's MCP server, ending in `/mcp`: `https://`, or plain HTTP to this machine or a service name. Without it, or without a key, the assistant's page says it is not set up. |
+| `ADSPEND_WEB_ASSISTANT_MCP_AUDIENCE` |  | Whom the identity token sent to the MCP server is for: its address on Cloud Run; empty sends none. |
+| `ADSPEND_WEB_GEMINI_API_KEY` |  | The Gemini API key for the assistant's page. |
+| `ADSPEND_WEB_GEMINI_MODEL`, `ADSPEND_WEB_GEMINI_THINKING` | `gemini-3.5-flash-lite`, `low` | As for the command line. |
+| `ADSPEND_WEB_ASSISTANT_DAILY_QUESTIONS` | `30` | Questions a day for each person, from midnight in Kyiv. |
+| `ADSPEND_WEB_ASSISTANT_DAILY_TOTAL` | `150` | Questions a day for everyone together. |
+| `ADSPEND_WEB_ALERTS_SECRET` |  | The key, 32 characters or more, that signs alert notices; it turns the alerts to Telegram on. |
+| `ADSPEND_WEB_ALERTS_URL` | `http://127.0.0.1:5678/webhook/adspend-alerts` | n8n's webhook for the notices. |
+
+n8n's setup reads `ADSPEND_TELEGRAM_BOT_TOKEN` and `ADSPEND_TELEGRAM_CHAT_ID` from `.env`
+through the compose file, and `ADSPEND_TELEGRAM_BASE_URL` when a test points it at a fake.
 
 ## Development
 
@@ -341,7 +424,9 @@ Terraform (`fmt`, `validate`, checkov), audits the dependencies of the images, r
 `adspend daily` against the real app under gunicorn, builds the Cloud Run images and runs
 `adspend daily` in the job's image as far as it gets without Google credentials, starts the
 app's image on a read-only root after its migrations, and creates a new ERPNext v16 site in
-Docker to set up, bill a month twice and run the billing tests against.
+Docker to set up, bill a month twice and run the billing tests against. Its alerts job runs the
+app, the real n8n with the workflow, the relay and a fake Telegram, and checks that an alert's
+opening and then its resolution arrive word for word, in order.
 
 The core has no I/O, and import-linter keeps it that way: connectors, storage and the fake
 platforms are adapters, put together only by the layers above them (wiring, loading, the CLI).
@@ -350,7 +435,9 @@ API. The tests run every connector against the fake platforms in process and aga
 answers for the failures the fake does not produce; the BigQuery and Cloud Storage adapters run
 against recording fakes of their clients, and the job's client of the app against the app
 itself. The billing tests run against a fake of ERPNext's API, and in CI the same tests run
-against a real ERPNext, so the fake cannot drift from it unnoticed. One test ingests 45 days for
+against a real ERPNext, so the fake cannot drift from it unnoticed. The assistant runs against a
+scripted model and a fake of Gemini's REST API, with the real MCP server over HTTP on a
+warehouse the real dbt models build. One test ingests 45 days for
 all 8 accounts and checks that every micro of spend lands.
 Each rule of the code, the models and the app was checked by planting a bug and watching a test
 fail. [CONTRIBUTING.md](CONTRIBUTING.md) has the conventions.
@@ -364,8 +451,8 @@ fail. [CONTRIBUTING.md](CONTRIBUTING.md) has the conventions.
 | 3 | Terraform for Google Cloud: BigQuery, a Cloud Run job, Scheduler, Secret Manager, budget alerts; deploys without keys | Done in 0.3.0 |
 | 4 | Django app on Cloud Run: clients, budgets, pacing alerts | Done in 0.4.0 |
 | 5 | Monthly billing in ERPNext from the warehouse | Done in 0.5.0 |
-| 6 | An assistant with an MCP server over the warehouse, n8n alerts, evaluations | Next |
-| 7 | Team standards: decision records, review checklists, runbooks | Planned |
+| 6 | An assistant with an MCP server over the warehouse, n8n alerts, evaluations | Done in 0.6.0 |
+| 7 | Team standards: decision records, review checklists, runbooks | Next |
 
 Everything is planned to run within the Google Cloud free tier, and the app's database within
 Neon's free plan.

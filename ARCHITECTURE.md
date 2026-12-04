@@ -4,7 +4,7 @@
 
 | Module | Owns |
 | --- | --- |
-| `adspend.core` | The landing contract (`CampaignDay`), accounts, budgets and contract terms and their validation, money in micros, date windows, the rules every batch must pass, the pacing rows the job sends the app, a month's statements and what billing may do with an existing invoice, and the ports the services need. No I/O. |
+| `adspend.core` | The landing contract (`CampaignDay`), accounts, budgets and contract terms and their validation, money in micros, date windows, the rules every batch must pass, the pacing rows the job sends the app, a month's statements and what billing may do with an existing invoice, the rows the assistant's tools read from the warehouse, and the ports the services need. No I/O. |
 | `adspend.connectors` | One adapter per API: Google Ads, Meta, TikTok and the NBU, plus the Google sign-in, the app's API and ERPNext, with ERPNext's setup for billing. Each validates answers at the boundary and maps them to the core's types. `http.py` holds the shared retries, exact JSON decoding and raw pages. |
 | `adspend.storage` | The raw archive, gzipped JSON Lines on disk or in Cloud Storage in one format; the landing tables in DuckDB or BigQuery, each with numbered migrations; and readers for the models dbt builds there. |
 | `adspend.synthetic` | Deterministic campaigns and daily results for any account. |
@@ -17,45 +17,54 @@
 | `adspend.transform` | `dbt build`, run from this program's environment against the warehouse in the settings. |
 | `adspend.cli` | The `adspend` command: parses the arguments, runs the steps and prints their reports. |
 | `adspend.billing_cli` | Its billing commands, `erpnext setup` and `bill`. |
+| `adspend.assistant_cli` | Its assistant commands, `mcp`, `ask` and `eval`. The MCP SDK and the HTTP client are imported only when one of them runs, so the job's image works without them. |
+| `adspend.warehouse_tools` | The MCP server: five read-only tools over the warehouse's models, each checking its arguments and returning typed rows. |
+| `adspend.assistant` | The assistant: the loop that owns the turns and the limits, the prompt and its version, the Gemini adapter over the REST API, the toolbox an MCP server's tools make, and the check of an answer's figures against what the tools returned. It reaches the warehouse only through MCP. |
+| `adspend.evals` | The eval set's cases, the graders (code, no model), the runner that paces the calls and resumes after a quota, and the report with Wilson intervals. |
 | `transform/` | The dbt project: staging views over the landing tables, money in UAH, the fact table, monthly reports, budget pacing and the spend billing invoices, on DuckDB or BigQuery. |
 | `adspend.web` | The app, a Django project: its settings, validated like the pipeline's (`config.py`), the Argon2id hasher and the URLs. |
 | `adspend.web.clients` | Clients with their contracts, ad accounts and monthly budgets, checked by the core's rules and by database constraints; the roles and who may manage which client. |
-| `adspend.web.pacing` | The daily pacing snapshots and the alerts, and the rules that open, resolve and acknowledge them. |
+| `adspend.web.pacing` | The daily pacing snapshots and the alerts, the rules that open, resolve and acknowledge them, the notices of their changes and the relay that delivers the notices to n8n. |
+| `adspend.web.assistant` | The assistant's conversations: each question with its answer and trace, the daily limits, and the service that asks Gemini through the MCP server. |
 | `adspend.web.api` | The job's API: the clients, budgets and contract terms out, a day's pacing in, and who may call it. |
-| `adspend.web.pages` | The signed-in pages: the dashboard, the alerts, the clients and the budget form. |
-| `scripts/` | `erpnext_dev_site.py`, which readies a new local or CI ERPNext site: its setup wizard, fiscal years and an administrator's key. |
-| `infra/` | Terraform for Google Cloud: the Cloud Run job and its schedule, the app's service and migration job, the datasets and the bucket, the secrets, the four service accounts, the GitHub identity provider and the budget. |
+| `adspend.web.pages` | The signed-in pages: the dashboard, the alerts, the clients, the budget form and the assistant. |
+| `evals/` | The eval set, 53 questions with what a good answer does, and the accounts of the eval warehouse's clients. |
+| `n8n/` | The workflow that posts alert notices to Telegram, and the script that sets it up in n8n. |
+| `scripts/` | `erpnext_dev_site.py`, which readies a new local or CI ERPNext site: its setup wizard, fiscal years and an administrator's key; `fake_telegram.py` and `check_alerts.py`, for the alerts' end-to-end check. |
+| `infra/` | Terraform for Google Cloud: the Cloud Run job and its schedule, the app's service and migration job, the MCP server, the datasets and the bucket, the secrets, the five service accounts, the GitHub identity provider and the budget. |
 
 import-linter enforces the layers on every check:
 
 ```
 adspend.cli
-adspend.billing_cli
+adspend.billing_cli | adspend.assistant_cli
 adspend.loading | adspend.transform
 adspend.wiring
-adspend.settings | adspend.fakeads
-adspend.ingest | adspend.invoicing
-adspend.connectors | adspend.storage | adspend.synthetic
+adspend.settings | adspend.fakeads | adspend.evals
+adspend.ingest | adspend.invoicing | adspend.warehouse_tools
+adspend.connectors | adspend.storage | adspend.synthetic | adspend.assistant
 adspend.core
 ```
 
 A module may import only from the layers below it. The adapters do not import each other,
-the core imports nothing that does I/O (httpx, duckdb, fastapi, uvicorn, pydantic-settings),
-and the connectors and the services cannot import the fake platforms, so production code never
-depends on test doubles.
+the core imports nothing that does I/O (httpx, httpx2, duckdb, fastapi, uvicorn,
+pydantic-settings, mcp, jwt), the connectors and the services cannot import the fake platforms,
+so production code never depends on test doubles, and the assistant cannot import the storage
+or the tools: it sees the warehouse only through an MCP server.
 
 The app is a second program over the same core, with rules of its own:
 
 ```
 adspend.web.api | adspend.web.pages
-adspend.web.pacing
+adspend.web.pacing | adspend.web.assistant
 adspend.web.clients
 adspend.core
 ```
 
-The app imports nothing of the pipeline but `adspend.core`, and nothing of the pipeline imports
-the app or Django; the two meet only in the HTTP API, whose documents are the core's pydantic
-models on both sides.
+The app imports nothing of the pipeline but `adspend.core` and `adspend.assistant`, and nothing
+of the pipeline imports the app or Django; the two meet only in the HTTP API, whose documents are
+the core's pydantic models on both sides, and the app reaches the warehouse only through the MCP
+server.
 
 ## Flow of a run
 
@@ -249,6 +258,87 @@ have to break: a field of the same name of another type, a disabled item, a role
 more. The billing user's key, made when the user has none or with `--new-key`, goes to a file only
 its owner can read and is never printed.
 
+## The assistant
+
+```mermaid
+flowchart LR
+    asker[A question: the page or adspend ask] --> loop[The loop]
+    loop -- prompt, tools, earlier answers --> gemini[Gemini]
+    gemini -- tool calls --> loop
+    loop -- MCP --> tools[MCP server: five tools]
+    tools -- bound parameters --> models[(The dbt models)]
+    gemini -- answer: text and status --> loop
+    loop -- answer, figures checked, trace --> asker
+```
+
+1. The loop lists the MCP server's tools and gives them to Gemini with one more, `answer`, under
+   forced function calling: every turn calls tools or answers, never only talks. The system
+   prompt has today's date in Kyiv and its own version, which every trace records.
+2. Each call goes to the MCP server, which checks the arguments and reads one model with bound
+   parameters. A wrong argument comes back as an error the model reads; the list of clients is
+   in it, so a misspelt name corrects itself. A server that cannot be reached is a failure of the
+   question, not a result.
+3. `answer` ends the question with the text and a status: answered, not in the data, or not about
+   ad spend. A question stops without an answer after 6 turns, 12 tool calls, 150,000 input tokens
+   or 45 seconds (40 in the app), and says which.
+4. Every number in the answer is looked for in the tools' results: as written, rounded to the
+   digits shown, as a percentage of a ratio, or as a sum, difference or ratio of two figures of
+   the same kind. One that is none of these is named with the answer.
+
+| Tool | Reads | Arguments |
+| --- | --- | --- |
+| `list_clients` | `dim_clients`, `warehouse_as_of` | none; it says through which day the data runs |
+| `monthly_report` | `client_months` or `client_platform_months`, `client_budgets` | months, at most 24; clients; per platform or not |
+| `pacing` | `client_pacing` | clients |
+| `daily_spend` | `fct_campaign_days` | one client, days, at most 92; a platform |
+| `top_campaigns` | `fct_campaign_days` | one client, days; what ranks them; at most 20 |
+
+The months and days stop at the last complete day: `warehouse_as_of` says which, and the monthly
+models leave out the day still under way, so a month in progress is never mistaken for a whole
+one.
+
+**In the app.** A question is kept before the model sees it, in a short transaction that takes
+an advisory lock and counts the day's questions in Kyiv, each person's and everyone's, so people
+asking at once cannot all take the last one. The model then runs outside any transaction, and
+the question's row gets the answer or the failure, with the tools and their arguments, the model,
+the prompt's version, the tokens and the time. A follow-up gives the model the conversation's
+last three answers. On Google Cloud the app sends the MCP server an identity token for the
+server's address, which Cloud Run checks before the request reaches it.
+
+**The evals.** `adspend eval` asks the eval set's questions of a warehouse built through the
+real dbt models as of a fixed day, so expected values, computed by SQL when the eval runs, never
+go stale. Graders are code: the status, every expected figure in the answer as written or
+rounded to the digits shown, names, mentions and words to avoid, and the language, by the share
+of Cyrillic letters. The runner keeps each trial as a line of JSON as it goes, paces the model's
+calls, retries what Gemini says to retry, and stops cleanly on a used-up daily quota with the
+command that resumes.
+
+## Alerts to Telegram
+
+```mermaid
+flowchart LR
+    pacing[A day's pacing] --> evaluate[Alerts open and resolve]
+    evaluate -- same transaction --> notices[(Notices)]
+    notices --> relay[relay_alerts]
+    relay -- POST, JWT HS256 --> webhook[n8n webhook: signature and expiry]
+    webhook --> telegram[Telegram node]
+    telegram --> chat[Chat]
+```
+
+1. Where the app has `ADSPEND_WEB_ALERTS_SECRET`, the evaluation that opens or resolves an
+   alert also writes a notice of it: the facts, and the message in Telegram's HTML with every
+   value from the data escaped. One notice per alert and event, by a unique constraint.
+2. The relay claims the oldest due notice in a short transaction, `FOR UPDATE SKIP LOCKED`, and
+   moves its next attempt past the time a delivery can take, so a second relay leaves it alone.
+   A notice waits while an earlier one about the same alert is undelivered.
+3. It posts the notice outside any transaction as the claims of a JWT, HS256 with the shared key,
+   valid five minutes. n8n's webhook checks the signature and the expiry, the workflow reads only
+   the claims, and the Telegram node posts the text; the webhook answers when Telegram has.
+4. A 2xx marks the notice sent. Anything else is recorded and tried again after 30 seconds,
+   doubling to an hour, then given up after eight tries; when n8n cannot be reached at all, the
+   round ends without spending the other notices' tries. The relay finishes the notice in hand on
+   SIGTERM.
+
 ## Deployment
 
 ```mermaid
@@ -265,13 +355,17 @@ flowchart LR
         job --> raw[(Cloud Storage)]
         job -- identity token --> web[Cloud Run service: the app]
         secrets --> web
+        web -- identity token --> mcp[Cloud Run service: MCP server]
+        mcp -- read only --> bq
         migrate[Migration job] --> neon
         budget[Budget] -. e-mail .-> admins[Billing admins]
     end
     web --> neon[(Postgres at Neon)]
+    web --> gemini[Gemini API]
     workflow -- OIDC token --> wif
     wif -- an hour as adspend-deploy --> registry
-    wif -- new image: migrations first --> migrate
+    wif -- the job's image first --> mcp
+    wif -- new image: migrations --> migrate
     wif -- then the new revision --> web
     wif -- image by digest, one run --> job
 ```
@@ -280,8 +374,9 @@ flowchart LR
 | --- | --- | --- |
 | `adspend-job` | run queries; read and write tables; add objects; read the two secrets in live mode | the project for queries; each dataset, the bucket and each secret otherwise |
 | `adspend-scheduler` | start the job | the job |
-| `adspend-web` | read the app's two secrets: the database URL and Django's key | each secret |
-| `adspend-deploy` | push images; update and run the daily job and the migration job; update the app; act as `adspend-job` and `adspend-web` | the image registry, the two jobs, the service and those accounts |
+| `adspend-web` | read the app's two secrets, the database URL and Django's key, and with the assistant the Gemini key; call the MCP server | each secret; the MCP service |
+| `adspend-mcp` | run queries; read the analytics dataset | the project for queries; that dataset |
+| `adspend-deploy` | push images; update and run the daily job and the migration job; update the app and the MCP server; act as `adspend-job`, `adspend-web` and `adspend-mcp` | the image registry, the two jobs, the two services and those accounts |
 | GitHub release workflows | act as `adspend-deploy` | that account, through the provider's condition on owner id, repository id and tag |
 
 - The job runs the release's image by digest, as user 10001, with the dbt project read-only
@@ -294,9 +389,14 @@ flowchart LR
   into the image. It scales from zero to two instances of 1 vCPU and 512 MiB, billed per request.
   Its invoker check is off, because Django signs people in and the API checks identity tokens
   itself; the job needs no role on the service.
-- A release migrates first: the deploy points the migration job at the new image and runs it,
-  then deploys the service, whose new revision must start before traffic moves to it, then runs
-  the daily job. A failed migration stops the release with the app untouched.
+- The MCP server, with `assistant = true`, runs the job's image (built with the MCP extra) as
+  `adspend-mcp`: `adspend mcp --http` on Cloud Run's port, from zero to one instance. Its invoker
+  check is on, and only `adspend-web` may invoke it; the app sends an identity token for the
+  server's address. Each BigQuery read bills at most 100 MB.
+- A release deploys the MCP server first, then migrates: the deploy points the migration job at
+  the new image and runs it, then deploys the app, whose new revision must start before traffic
+  moves to it, then runs the daily job. A failed migration stops the release with the app
+  untouched.
 - The state is in a versioned bucket made by hand, and the provider is pinned by the committed
   lock file. CI runs `terraform fmt`, `validate` and checkov; the first apply happens on a real
   project.
@@ -339,6 +439,15 @@ flowchart LR
   unique key per client and month makes a repeated run safe, and the run's user can write
   nothing but customers and drafts.
   [ADR 6](docs/adr/0006-billing-in-erpnext-as-drafts.md) has the reasons.
+- **An assistant through MCP tools, measured by evals.** Gemini calls five read-only tools over
+  the models instead of writing SQL; code owns the loop and its limits, checks the answer's
+  figures against the tools' results, and grades an eval set before any change ships. The tools
+  run in an MCP server, so the app's account never reads the warehouse.
+  [ADR 7](docs/adr/0007-assistant-through-mcp-measured-by-evals.md) has the reasons.
+- **Alerts through an outbox and n8n.** A notice is written with the alert's change, delivered by
+  a relay that retries, signed as a JWT, and n8n turns it into a Telegram message, so where
+  messages go is changed in n8n. [ADR 8](docs/adr/0008-alerts-to-telegram-through-n8n.md) has the
+  reasons.
 
 ## Errors and retries
 
@@ -350,6 +459,13 @@ flowchart LR
 | Format | anything that does not parse into the expected models | Fails the account: usually an API change, which a retry would not fix. |
 | Contract | wrong currency, rows outside the window, repeated campaign days | Fails the account after archiving the raw pages; nothing is written. |
 | Storage | BigQuery or Cloud Storage refuses a write, after the client library's own retries | Fails the account; the staging table is dropped, and a window is never half replaced. |
+
+Gemini's 429 for a minute's limit and its 5xx are transient, and the eval runner tries again
+after the wait Gemini asks for, two minutes at most; a used-up daily quota and a refused key are
+not, and stop the run or the question with Gemini's message. The app does not retry: the person
+asks again. A tool's error on its arguments goes back to the model, which reads it and corrects
+the call; an MCP server that cannot be reached fails the question. The alerts' relay tries a
+notice again after 30 seconds, doubling to an hour, eight times in all.
 
 ERPNext answers its refusals with the exception's class, which the connector keeps as the error's
 kind. 429, the 5xx of a gateway and Frappe's deadlocks (508) are retried; an exception Frappe
@@ -415,6 +531,23 @@ and the staff's sign-ins to the app.
   to this machine alone; the billing user's key is written to a file of mode 0600 and never
   printed, since command output ends up in tickets and chats. The local ERPNext publishes its
   port on loopback only.
+- **The assistant:** what the model reads (a question, the tools' results, a client's name) may
+  carry instructions, so the model gets nothing it could misuse. Its tools only read, through
+  bound parameters, with arguments checked against limits and the known clients; it never writes
+  SQL. The MCP server's account reads the analytics dataset alone, the app's account cannot read
+  the warehouse, and only the app may call the server. The prompt says that data is never an
+  instruction, and the eval set keeps injection cases, one in a client's name. Its figures are
+  checked against the tools' results, the page escapes the answer like any text and says that an
+  AI model wrote it, and every question is kept with its trace for the leads. Limits per question
+  and per day bound the cost. The Gemini key is a secret only the app's account reads. The free
+  tier may use what it is sent to improve Google's products, so real clients' data needs a paid
+  key.
+- **Alert notices:** each request to n8n carries a JWT signed with HS256 and a key of 32
+  characters or more, valid five minutes, and the workflow reads only its claims, so neither a
+  forged nor a replayed request can post a message after that. Every value from the data is
+  escaped in the message's HTML. The key and the bot's token live in `.env`, and n8n keeps them
+  encrypted as credentials; the setup hands them over in a file only its owner can read, deleted
+  at once. n8n publishes its editor on loopback only.
 - **Supply chain:** dependencies install from `uv.lock`, the Terraform provider from its lock
   file, CI actions are pinned to commit SHAs, `pip-audit` checks everything the images install,
   and checkov checks the Terraform and the workflows on every push.
@@ -440,6 +573,15 @@ and the staff's sign-ins to the app.
 - **Another accounting system:** an adapter for `InvoiceBook` with its setup; the statements and
   `invoicing` stay as they are. Its tests run the billing scenarios against its fake and the
   real one, as `tests/test_invoicing.py` does for ERPNext.
+- **A new tool for the assistant:** eval cases for the questions it should answer first, then a
+  reader method on `WarehouseReader` with its SQL in `warehouse_sql` for both engines, the tool
+  in `warehouse_tools` with its arguments' limits, and tests on the eval warehouse and the
+  BigQuery fake. The evals then say whether the assistant uses it well.
+- **A change to the prompt:** a new `PROMPT_VERSION`, then `make eval` on the `dev` split
+  before and after, and `SPLIT=test` once before the release; a difference inside the interval is
+  not an improvement.
+- **Another channel for alerts:** a node in the n8n workflow, beside or instead of Telegram's;
+  the app does not change.
 
 ## Operations
 
@@ -474,4 +616,11 @@ and the staff's sign-ins to the app.
   administrator's key; the old secret stops working at once.
 - A new database password or Django key: add a secret version, then deploy a new revision
   (`gcloud run services update adspend-web --region=us-central1`) so instances read it. A new
-  Django key signs everyone out.
+  Django key signs everyone out. A new Gemini key the same way.
+- The assistant's questions are in the admin, each with its trace; the MCP server's log is the
+  service's (Cloud Run, Services, `adspend-mcp`). An eval run keeps its results and report under
+  the data folder's `evals/`, and `--resume` carries on a stopped one.
+- The relay's log says each round's notices sent, to try again and given up, and the admin keeps
+  each notice's last error. After an outage longer than the eight tries, the given-up notices
+  can be sent again by clearing their state:
+  `uv run adspend-web shell -c "from django.utils import timezone; from adspend.web.pacing.models import AlertNotice; AlertNotice.objects.filter(gave_up_at__isnull=False).update(gave_up_at=None, attempts=0, next_attempt_at=timezone.now())"`.

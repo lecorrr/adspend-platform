@@ -5,6 +5,59 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-04
+
+### Added
+
+- An assistant that answers questions about spend, results, budgets and pacing in Ukrainian or
+  English: `adspend ask "<question>"` (`make ask Q=...`), and the app's Assistant page. Gemini
+  (`gemini-3.5-flash-lite` by default, over its REST API) calls read-only tools and ends each
+  question with an answer and its status: answered, not in the data, or not about ad spend. Code
+  owns the loop, with forced function calling and limits of 6 turns, 12 tool calls, 150,000 input
+  tokens and 45 seconds a question. Every figure of an answer is looked for in what the tools
+  returned, and the ones found nowhere are named with it. `ADSPEND_GEMINI__API_KEY` and its
+  neighbours configure it.
+- `adspend mcp` (`make mcp`): the warehouse's MCP server, over stdio or Streamable HTTP, with five
+  read-only tools over the dbt models on DuckDB or BigQuery: `list_clients`, `monthly_report`,
+  `pacing`, `daily_spend` and `top_campaigns`. Each checks its arguments, and a mistake comes back
+  as an error that says how to fix it. On BigQuery each read bills at most 100 MB.
+- The eval set: 53 questions in both languages over a warehouse built for it as of 4 December
+  2026 (`make eval-data`), 16 held out for releases. `adspend eval` (`make eval`) grades each
+  answer by code against figures the warehouse computes as it runs, paces the calls for the free
+  tier, and resumes after a used-up quota; its report gives pass rates with 95% intervals by
+  category, language and origin, what a question took, and every failure.
+- The app's Assistant page for every role: each person's conversations, follow-ups that read the
+  last three answers, 30 questions a day each and 150 for everyone (`ADSPEND_WEB_ASSISTANT_DAILY_*`),
+  and every question kept with its answer, tools, model, prompt version, tokens and time, for the
+  leads to read in the admin. It reaches the MCP server at `ADSPEND_WEB_ASSISTANT_MCP_URL`, with an
+  identity token on Google Cloud.
+- Alerts in Telegram through n8n. With `ADSPEND_WEB_ALERTS_SECRET` set, an alert that opens or
+  resolves leaves a notice in the same transaction, and `adspend-web relay_alerts` posts it to an
+  n8n webhook as a JWT (HS256, five minutes) that carries it, trying again for a while when n8n or
+  Telegram fails. The workflow (`n8n/pacing-alerts.json`) checks the token and posts the message;
+  `n8n/setup.mjs` stores the key and the bot and publishes it. `make alerts-up`, `make n8n-up` and
+  `make relay` run it locally; leads see each notice in the admin.
+- The warehouse names each client: `landing_client` holds the clients' names from the app or the
+  accounts file, and the models `dim_clients`, `warehouse_as_of` and `client_budgets` say who the
+  clients are, through which day the data runs, and each month's budget.
+- Terraform for the assistant on Google Cloud, with `assistant = true`: the MCP server as a Cloud
+  Run service only the app may call, its account that reads the analytics dataset alone, and the
+  Gemini key's secret. The deploy workflow builds the job's image with the MCP server in it and
+  deploys the server before the app.
+- CI's alerts job runs the app, the real n8n, the relay and a fake Telegram, and checks that an
+  alert's opening and its resolution arrive word for word, in order; the docker job starts the MCP
+  server in the job's image.
+- Decision records 7 (the assistant) and 8 (the alerts), and guides for both:
+  [docs/setup/assistant.md](docs/setup/assistant.md) and [docs/setup/alerts.md](docs/setup/alerts.md).
+
+### Changed
+
+- The monthly models leave out the as-of day, which is still under way, so a month in progress
+  agrees with the pacing; `warehouse_as_of` says how far they run.
+- `adspend demo`, `daily` and `budgets` land the clients' names beside the budgets.
+- The app's image carries the assistant's packages (the MCP SDK and its HTTP client) and PyJWT;
+  the job's image, built for Cloud Run, the MCP SDK.
+
 ### Fixed
 
 - CI's billing job stopped before its tests: the app's tests demanded their database in CI even
@@ -183,6 +236,8 @@ uses [semantic versioning](https://semver.org/).
 - A Docker image and a Compose stack, and CI with lint, import rules, strict types, tests,
   branch coverage, a dependency audit and a Docker run.
 
+[Unreleased]: https://github.com/lecorrr/adspend-platform/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/lecorrr/adspend-platform/releases/tag/v0.6.0
 [0.5.0]: https://github.com/lecorrr/adspend-platform/releases/tag/v0.5.0
 [0.4.0]: https://github.com/lecorrr/adspend-platform/releases/tag/v0.4.0
 [0.3.0]: https://github.com/lecorrr/adspend-platform/releases/tag/v0.3.0

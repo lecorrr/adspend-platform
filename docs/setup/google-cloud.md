@@ -16,10 +16,12 @@ for a Linux machine.
 | Bucket `<project-id>-adspend-raw` | The raw archive in `us-central1`; objects are deleted after 400 days. |
 | Cloud Run service `adspend-web` | The app, with `web = true`: [The app](#8-the-app) below. |
 | Cloud Run job `adspend-web-migrate` | Brings the app's database up to date before each release, with `web = true`. |
+| Cloud Run service `adspend-mcp` | The warehouse's MCP server for the app's assistant, with `assistant = true`: [docs/setup/assistant.md](assistant.md). |
 | Artifact Registry repository `adspend` | The job's and the app's images. Older ones are deleted after a week, except the last two of each. |
 | Secrets `adspend-settings` and `adspend-accounts` | The platform tokens and the accounts file for live mode. Terraform creates them empty. |
 | Secrets `adspend-web-database-url` and `adspend-web-secret-key` | The app's database address and its Django key. Terraform creates them empty. |
-| Service accounts `adspend-job`, `adspend-scheduler`, `adspend-web`, `adspend-deploy` | One identity per task, each with the least it needs; [infra/iam.tf](../../infra/iam.tf) lists every grant. |
+| Secret `adspend-gemini-api-key` | The Gemini key for the app's assistant. Terraform creates it empty. |
+| Service accounts `adspend-job`, `adspend-scheduler`, `adspend-web`, `adspend-mcp`, `adspend-deploy` | One identity per task, each with the least it needs; [infra/iam.tf](../../infra/iam.tf) lists every grant. |
 | Workload identity pool `github` | Lets the release workflows of this repository act as `adspend-deploy` for an hour. |
 | Budget | E-mails the billing account's administrators at 50 %, 90 % and 100 % of the monthly amount, and when the month's forecast passes it. |
 
@@ -143,8 +145,8 @@ Until the first deploy, the job runs Google's sample image.
 
 ## 6. Deploys from GitHub
 
-The deploy workflow reads six repository variables, eight once the app runs, which Terraform
-prints:
+The deploy workflow reads six repository variables, eight once the app runs and nine with the
+assistant, which Terraform prints:
 
 ```sh
 terraform -chdir=infra output -raw github_variables | gh variable set --env-file - --repo lecorrr/adspend-platform
@@ -279,6 +281,12 @@ under its budget's pace. People get their sign-in in the admin, at `/admin/` on 
 address: a user in one of the groups `Viewers`, `Account managers` or `Leads`, and for leads also
 **Staff status**, which opens the admin.
 
+### The assistant
+
+The app's assistant page needs the warehouse's MCP server and a Gemini key;
+[docs/setup/assistant.md](assistant.md), On Google Cloud, adds both. Alerts to Telegram need an
+n8n the app can reach, which runs on your machine instead: [docs/setup/alerts.md](alerts.md).
+
 ## Running locally against the same warehouse
 
 Terraform prints the settings; put them in `.env` in place of the warehouse lines there:
@@ -329,18 +337,20 @@ for the alert, which is why it is off by default.
 | Service | Free each month | The daily job's use |
 | --- | --- | --- |
 | Cloud Run jobs | 240,000 vCPU-seconds and 450,000 GiB-seconds | A few minutes a day at 1 vCPU and 1 GiB |
-| BigQuery | 1 TiB of queries and 10 GiB of storage | About 1 GB of queries a day, each table billed at its 10 MB minimum |
+| BigQuery | 1 TiB of queries and 10 GiB of storage | About 1 GB of queries a day, each table billed at its 10 MB minimum, and about 50 MB per question to the assistant |
 | Cloud Storage | 5 GB in us-central1, us-east1 or us-west1 | A few MB a month |
 | Cloud Scheduler | 3 jobs per billing account | 1 |
-| Cloud Run services | 180,000 vCPU-seconds, 360,000 GiB-seconds and 2 million requests | The app's requests: seconds of CPU a day at 1 vCPU and 512 MiB |
-| Secret Manager | 6 active versions and 10,000 accesses | The app's 2 versions, 2 more in live mode; a few accesses a day |
+| Cloud Run services | 180,000 vCPU-seconds, 360,000 GiB-seconds and 2 million requests | The app's and the MCP server's requests: seconds of CPU a day at 1 vCPU and 512 MiB |
+| Secret Manager | 6 active versions and 10,000 accesses | The app's 2 versions, 2 more in live mode, 1 more with the assistant; a few accesses a day |
 | Artifact Registry | 0.5 GB | Two versions of the job's image, about 260 MB that share most layers, and two of the app's, about 50 MB more each; together they can pass 0.5 GB by a few cents a month |
 | Neon (outside Google Cloud) | 1 GB of storage and 100 compute hours per project | A few MB, and minutes of compute a day |
 
 The free tiers of Cloud Run, Cloud Scheduler and Secret Manager are shared by all projects on a
 billing account. Neon stops the database's compute when a monthly allowance runs out instead of
 charging for it. Rows reach BigQuery through load jobs, which are free; streaming inserts, which
-are not, are never used. The dbt profile refuses any single query over 1 GB.
+are not, are never used. The dbt profile refuses any single query over 1 GB, and the assistant's
+tools any over 100 MB. The Gemini API is outside Google Cloud's bill: its free tier, on a key from
+a project without billing, costs nothing.
 
 ## Tearing it down
 
