@@ -13,6 +13,9 @@ Copy `.env.example` to `.env` and set `ADSPEND_WEB_SECRET_KEY`; `ADSPEND_TEST_DA
 there already points the app's tests at `make db`. Without it they are skipped, and in CI that is
 an error.
 
+For billing, `make erpnext-up` starts ERPNext v16 in Docker and readies its site, and `make
+erpnext-test` runs the billing tests against it as well as against the fake.
+
 ## Changes
 
 - One concern per change: a refactor and a behaviour change go in separate commits, so a
@@ -81,6 +84,10 @@ an error.
   canned answers for failures the fake does not produce (`mock_http`). Tests never call a
   real API, never sleep and never depend on the clock: `Sleeps` and `Clock` stand in.
 - Checks that call real sandboxes are marked `live` and run only with `make live`.
+- Billing tests take the `site` fixture: the fake ERPNext always, and with `-m erpnext` a real
+  one (`make erpnext-test`, and CI). A real site keeps what earlier runs made, so a test names
+  its clients with `site.name()`; a fault only a fake can stage (a refused call, an answer of another shape)
+  uses `fake_site()`. When the fake and ERPNext disagree, the fake is fixed to match.
 - The app's tests run against real Postgres through pytest-django, which creates a `test_`
   database next to the one `ADSPEND_TEST_DATABASE_URL` names. The job's client of the app is
   tested against the app itself, through Django's ASGI handler.
@@ -89,6 +96,6 @@ an error.
 
 ## Secrets
 
-`.env` and `config/accounts.toml` are ignored by git. Tokens, client secrets and refresh
-tokens go there and nowhere else: not in code, tests, issues or logs. A secret that was
+`.env`, `config/accounts.toml` and `data/` are ignored by git. Tokens, client secrets, refresh
+tokens and ERPNext keys go there and nowhere else: not in code, tests, issues or logs. A secret that was
 pushed anyway is revoked and replaced; removing it from history does not undo the leak.

@@ -9,10 +9,11 @@ recent days in a single transaction, so a run can be repeated at any time and co
 arrive late are picked up. dbt models turn the landed days into spend in hryvnias, monthly
 client reports and budget pacing, on a local DuckDB file or on BigQuery.
 
-This is the fourth milestone of a platform on Google Cloud: it runs there every morning, set up
-by Terraform and deployed from GitHub Actions without key files, and a Django app keeps the
-clients, their budgets and the pacing alerts. Billing in ERPNext and an assistant with MCP tools
-are still to come. The [roadmap](#roadmap) says what is built and what comes next.
+This is the fifth milestone of a platform on Google Cloud: it runs there every morning, set up
+by Terraform and deployed from GitHub Actions without key files; a Django app keeps the clients,
+their budgets, their contracts and the pacing alerts; and once a month the spend becomes draft
+invoices in ERPNext. An assistant with MCP tools is still to come. The [roadmap](#roadmap) says
+what is built and what comes next.
 
 - Google Ads API v26 (GAQL over the REST search stream), Meta Marketing API v26.0 (campaign
   insights with cursor paging) and TikTok API for Business v1.3 (the integrated report).
@@ -38,6 +39,10 @@ are still to come. The [roadmap](#roadmap) says what is built and what comes nex
   their ad accounts and monthly budgets. The daily run takes them from it and sends back each
   client's pacing; the app opens an alert when a client spends over or under its budget's pace
   and resolves it when the pace recovers or the month ends.
+- Monthly billing in ERPNext v16: each client's statement from its contract (the spend per
+  platform if the agency bought the media, and a fee that is a share of the spend with a monthly
+  minimum), sent as draft sales invoices for an accountant to submit. The run finds the invoice it
+  made before, so it can be repeated, and leaves alone what people have touched.
 - A local fake of all four APIs with deterministic synthetic data, because sandbox ad
   accounts report no metrics. It can inject throttling and server errors.
 - Checks against the real sandboxes and Google Cloud with `make live`.
@@ -64,6 +69,9 @@ flowchart LR
     landing --> dbt[dbt models]
     dbt --> reports[(Reports and pacing)]
     reports -- pacing through yesterday --> app[The app: snapshots and alerts]
+    reports -- a settled month's spend --> bill[Billing]
+    app -- contract terms --> bill
+    bill -- draft invoices --> erpnext[(ERPNext)]
 ```
 
 For each account the ingest service asks the platform for the account's currency and checks
@@ -71,8 +79,10 @@ it against the configuration, fetches the campaign results per day, archives the
 checks the rows (this account, inside the window, one currency, each campaign and day once)
 and replaces the window. dbt then converts every day at that day's NBU rate and builds the
 reports. With the app, the run starts by asking it for the clients and budgets and ends by
-sending it the pacing through yesterday. [ARCHITECTURE.md](ARCHITECTURE.md) covers the modules,
-the landing contract, the models, the app, the deployment, the decisions and the threat model.
+sending it the pacing through yesterday. Once a month has settled, `adspend bill` makes each
+client's statement and writes it to ERPNext as a draft. [ARCHITECTURE.md](ARCHITECTURE.md) covers
+the modules, the landing contract, the models, the app, billing, the deployment, the decisions
+and the threat model.
 
 On Google Cloud the same steps run as one command, `adspend daily`, in a Cloud Run job, and the
 app runs as a Cloud Run service:
@@ -135,10 +145,17 @@ currency = "UAH"                     # checked against the platform on every run
 timezone = "Europe/Kyiv"
 lookback_days = 7                    # optional, 1 to 90
 conversions = { count = ["omni_purchase"], value = ["omni_purchase"] }  # optional
+
+[clients.billing]                    # optional: the contract, for monthly billing
+fee_percent = 12.5
+minimum_fee_uah = 15000
+invoices_spend = true                # the agency bought the media and invoices it on
+payment_days = 10
 ```
 
 `conversions` names the Meta action types or TikTok metrics that count as conversions and
-as their value; Google Ads uses the conversion actions set as primary in the account.
+as their value; Google Ads uses the conversion actions set as primary in the account. A client
+without a billing table is not billed; [Billing](#billing) has the rest.
 
 ## Models
 
@@ -148,6 +165,7 @@ as their value; Google Ads uses the conversion actions set as primary in the acc
 | `client_platform_months` | client, platform, month | Spend, conversions and their value in UAH; CTR, CPC, cost per conversion, ROAS. |
 | `client_months` | client, month | The same across platforms. |
 | `client_pacing` | client | This month's spend through yesterday against the budget's share, the month-end projection and a status: under, on track, over or no budget. |
+| `client_billing_months` | client, platform, month | The spend billing invoices, with the last complete day the data covers. |
 
 Budgets are hryvnias per client and month in
 [config/budgets.synthetic.csv](config/budgets.synthetic.csv) (`ADSPEND_BUDGETS_FILE`). They land
@@ -165,9 +183,9 @@ spends ahead of or behind the budget's pace.
 | `/` | everyone with a role | The latest pacing for every client with its open alerts, and active clients the last run did not cover. |
 | `/alerts/` | everyone with a role | Open alerts first, then acknowledged ones, and the last resolved; a client's account manager or a lead acknowledges one with a note. |
 | `/clients/` | everyone with a role | Clients with their account manager, active accounts, this month's budget and latest status. |
-| `/clients/<id>/` | everyone with a role | Ad accounts, budgets from three months back to six ahead, the latest month's pacing day by day, the client's alerts. |
+| `/clients/<id>/` | everyone with a role | Ad accounts, the contract in words, budgets from three months back to six ahead, the latest month's pacing day by day, the client's alerts. |
 | `/clients/<id>/budgets/<YYYY-MM>/` | the client's account manager, leads | Sets the month's budget; every change is logged with who made it. |
-| `/admin/` | leads with staff status | Clients and ad accounts; budgets, pacing and alerts read-only. |
+| `/admin/` | leads with staff status | Clients with their contracts, and ad accounts; budgets, pacing and alerts read-only. |
 
 There are three roles, as Django groups that every `migrate` keeps up to date: **Viewers** read
 everything, **Account managers** also set budgets and handle alerts for the clients in their care,
@@ -189,9 +207,40 @@ make web               # the migrations, the demo clients, then the app on http:
 `ADSPEND_APP__TOKEN`, set `ADSPEND_APP__URL=http://127.0.0.1:8000`, restart the app and run
 `uv run adspend daily`. `make web-up` runs the app in its own image instead, as Cloud Run does.
 
-The job's API is under `/api/v1/`: `GET clients` and `GET budgets` in the files' shape, and `PUT
-pacing/<day>` with the pacing through that day. It accepts a Google identity token from the
-job's service account, or locally the token the app was given; it sets no cookies.
+The job's API is under `/api/v1/`: `GET clients` and `GET budgets` in the files' shape, `GET
+billing-terms` with every client's contract, and `PUT pacing/<day>` with the pacing through that
+day. It accepts a Google identity token from the job's service account, or locally the token the
+app was given; it sets no cookies.
+
+## Billing
+
+Once a month has settled (the warehouse covers three days past its end, as the platforms revise
+recent days), `adspend bill` gives each client with a contract and spend a statement: a line per
+platform for the spend when the agency bought the media, then the fee, the share of the month's
+spend or the monthly minimum, whichever is more. Each goes to ERPNext as a draft sales invoice,
+dated the month's last day, for the customer linked to the client. An accountant checks and
+submits the drafts; the billing user can do nothing else.
+
+Locally, with Docker:
+
+```sh
+make erpnext-up        # ERPNext v16 on http://localhost:8080, its setup wizard and a key
+make erpnext-setup     # the custom fields, items, role and user that billing needs
+make bill MONTH=2026-11
+```
+
+```
+ok   demo-store       created ACC-SINV-2026-00001, 475,004.74 UAH
+ok   kvitka           created ACC-SINV-2026-00002, 596,992.83 UAH
+ok   nordic-gear      created ACC-SINV-2026-00003, 85,470.03 UAH
+November 2026: 3 statements, 3 created; 0 clients skipped
+```
+
+Running it again prints `unchanged` for each. A draft the run saved last follows a changed
+statement; a draft someone else saved, a submitted invoice and a cancelled one are left as they
+are, and for a submitted one the run says whether its amounts still match.
+[docs/setup/erpnext.md](docs/setup/erpnext.md) connects a real ERPNext and covers what each
+outcome means.
 
 ## Commands
 
@@ -205,14 +254,16 @@ job's service account, or locally the token the app was given; it sets no cookie
 | `adspend accounts` | Checks each account against its platform: access, currency, time zone. |
 | `adspend totals` | Rows, days and spend per account in the landing tables. |
 | `adspend fake-ads` | Serves the fake platforms over HTTP. `--failure-rate 0.2` throttles a fifth of the requests. |
+| `adspend erpnext setup` | With an administrator's key, makes what billing needs in ERPNext, and a key for the billing user in `data/erpnext-billing.env`. `--new-key` replaces that key. |
+| `adspend bill` | Last month's drafts in ERPNext, from the warehouse's spend and the clients' contracts: `--month YYYY-MM`, `--dry-run`. |
 | `adspend auth google-ads` | Signs in to Google once and prints the refresh token for `.env`. |
 | `adspend-web migrate` | Brings the app's database up to date, and the three roles with it. |
 | `adspend-web seed_demo` | Loads the clients, ad accounts and budgets from the two files into the app: `--accounts` and `--budgets`. |
 | `adspend-web createsuperuser` | Makes a sign-in with every permission. Other Django commands work too. |
 
-`ingest`, `fx`, `budgets`, `demo` and `daily` exit with 1 when an account, the rates, the
-budgets or a model failed, and with 2 when the configuration is wrong; the message names the
-file or the variable.
+`ingest`, `fx`, `budgets`, `demo`, `daily` and `bill` exit with 1 when an account, the rates,
+the budgets, a model or a client's invoice failed, and with 2 when the configuration is wrong or
+the month has not settled; the message names the file or the variable.
 
 ## Sandboxes, live mode and Google Cloud
 
@@ -245,6 +296,12 @@ Settings come from the environment or `.env` ([.env.example](.env.example) lists
 | `ADSPEND_APP__URL` |  | The app's address. When set, the clients and budgets come from the app instead of the two files, and `daily` sends it the day's pacing. |
 | `ADSPEND_APP__TOKEN` |  | The token a local app accepts. Empty on Google Cloud, where the job sends its service account's identity token. |
 | `ADSPEND_APP__AUDIENCE` | the app's address | Whom that identity token is for. |
+| `ADSPEND_ERPNEXT__URL` |  | ERPNext's address, `https://`, or `http://localhost` with a port. |
+| `ADSPEND_ERPNEXT__COMPANY` |  | The company the invoices are for, as ERPNext names it. |
+| `ADSPEND_ERPNEXT__API_KEY`, `__API_SECRET` |  | The billing user's key, which `adspend erpnext setup` writes to a file. |
+| `ADSPEND_ERPNEXT__ADMIN_API_KEY`, `__ADMIN_API_SECRET` |  | A System Manager's key, for `adspend erpnext setup` alone. |
+| `ADSPEND_ERPNEXT__BILLING_USER` | `adspend-billing@example.com` | The user the billing run signs in as. |
+| `ADSPEND_BILLING__SETTLE_DAYS` | `3` | Days past a month's end the warehouse has to cover before the month is billed. |
 | `ADSPEND_DATA_DIR` | `data` | The local DuckDB files and raw archive. |
 | `ADSPEND_TRANSFORM_DIR` | `transform` | The dbt project that `adspend daily` builds. |
 | `ADSPEND_ENV_FILE` |  | A file to read settings from instead of `.env`; it has to exist. The Cloud Run job mounts its secrets as one. |
@@ -276,13 +333,15 @@ The app reads its own settings, which the pipeline never sees:
 make db           # Postgres for the app's tests, which are skipped without it
 make check        # format, lint, import rules, strict types, missing migrations, tests with coverage
 make transform    # the dbt models with their data and unit tests
+make erpnext-test # the billing tests against the local ERPNext as well as its fake
 ```
 
 The app's tests find Postgres through `ADSPEND_TEST_DATABASE_URL` in `.env`. CI also checks the
 Terraform (`fmt`, `validate`, checkov), audits the dependencies of the images, runs
 `adspend daily` against the real app under gunicorn, builds the Cloud Run images and runs
-`adspend daily` in the job's image as far as it gets without Google credentials, and starts the
-app's image on a read-only root after its migrations.
+`adspend daily` in the job's image as far as it gets without Google credentials, starts the
+app's image on a read-only root after its migrations, and creates a new ERPNext v16 site in
+Docker to set up, bill a month twice and run the billing tests against.
 
 The core has no I/O, and import-linter keeps it that way: connectors, storage and the fake
 platforms are adapters, put together only by the layers above them (wiring, loading, the CLI).
@@ -290,7 +349,9 @@ The app imports nothing of the pipeline but the core, and the pipeline knows the
 API. The tests run every connector against the fake platforms in process and against canned
 answers for the failures the fake does not produce; the BigQuery and Cloud Storage adapters run
 against recording fakes of their clients, and the job's client of the app against the app
-itself. One test ingests 45 days for all 8 accounts and checks that every micro of spend lands.
+itself. The billing tests run against a fake of ERPNext's API, and in CI the same tests run
+against a real ERPNext, so the fake cannot drift from it unnoticed. One test ingests 45 days for
+all 8 accounts and checks that every micro of spend lands.
 Each rule of the code, the models and the app was checked by planting a bug and watching a test
 fail. [CONTRIBUTING.md](CONTRIBUTING.md) has the conventions.
 
@@ -302,8 +363,8 @@ fail. [CONTRIBUTING.md](CONTRIBUTING.md) has the conventions.
 | 2 | BigQuery and Cloud Storage adapters; dbt models: spend in UAH, client reports, pacing | Done in 0.2.0 |
 | 3 | Terraform for Google Cloud: BigQuery, a Cloud Run job, Scheduler, Secret Manager, budget alerts; deploys without keys | Done in 0.3.0 |
 | 4 | Django app on Cloud Run: clients, budgets, pacing alerts | Done in 0.4.0 |
-| 5 | Monthly billing in ERPNext from the warehouse | Next |
-| 6 | An assistant with an MCP server over the warehouse, n8n alerts, evaluations | Planned |
+| 5 | Monthly billing in ERPNext from the warehouse | Done in 0.5.0 |
+| 6 | An assistant with an MCP server over the warehouse, n8n alerts, evaluations | Next |
 | 7 | Team standards: decision records, review checklists, runbooks | Planned |
 
 Everything is planned to run within the Google Cloud free tier, and the app's database within

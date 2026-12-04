@@ -4,40 +4,44 @@
 
 | Module | Owns |
 | --- | --- |
-| `adspend.core` | The landing contract (`CampaignDay`), accounts and budgets and their validation, money in micros, date windows, the rules every batch must pass, the pacing rows the job sends the app, and the ports the service needs. No I/O. |
-| `adspend.connectors` | One adapter per API: Google Ads, Meta, TikTok and the NBU, plus the Google sign-in and the app's API. Each validates answers at the boundary and maps them to the contract. `http.py` holds the shared retries, exact JSON decoding and raw pages. |
+| `adspend.core` | The landing contract (`CampaignDay`), accounts, budgets and contract terms and their validation, money in micros, date windows, the rules every batch must pass, the pacing rows the job sends the app, a month's statements and what billing may do with an existing invoice, and the ports the services need. No I/O. |
+| `adspend.connectors` | One adapter per API: Google Ads, Meta, TikTok and the NBU, plus the Google sign-in, the app's API and ERPNext, with ERPNext's setup for billing. Each validates answers at the boundary and maps them to the core's types. `http.py` holds the shared retries, exact JSON decoding and raw pages. |
 | `adspend.storage` | The raw archive, gzipped JSON Lines on disk or in Cloud Storage in one format; the landing tables in DuckDB or BigQuery, each with numbered migrations; and readers for the models dbt builds there. |
 | `adspend.synthetic` | Deterministic campaigns and daily results for any account. |
 | `adspend.fakeads` | The fake APIs: the real paths, JSON and error envelopes, serving the synthetic data, with failures that can be injected. |
 | `adspend.ingest` | The use case: for each account fetch, archive, check and replace; for each run a report. |
+| `adspend.invoicing` | Billing's use case: for each statement find or make the customer, then make, update or leave the month's invoice, through the `InvoiceBook` port. |
 | `adspend.settings` | Configuration from the environment and `.env`, validated before anything runs. |
 | `adspend.wiring` | The adapters the settings ask for: connectors, landing tables, raw archive, HTTP clients. |
-| `adspend.loading` | The landing steps wired from the settings (clients and budgets from the files or the app, accounts, rates, synthetic data) and sending the pacing to the app, each returning its report. |
+| `adspend.loading` | The steps wired from the settings (clients, budgets and contract terms from the files or the app, accounts, rates, synthetic data, the month's statements, the invoices, ERPNext's setup) and sending the pacing to the app, each returning its report. |
 | `adspend.transform` | `dbt build`, run from this program's environment against the warehouse in the settings. |
 | `adspend.cli` | The `adspend` command: parses the arguments, runs the steps and prints their reports. |
-| `transform/` | The dbt project: staging views over the landing tables, money in UAH, the fact table, monthly reports and budget pacing, on DuckDB or BigQuery. |
+| `adspend.billing_cli` | Its billing commands, `erpnext setup` and `bill`. |
+| `transform/` | The dbt project: staging views over the landing tables, money in UAH, the fact table, monthly reports, budget pacing and the spend billing invoices, on DuckDB or BigQuery. |
 | `adspend.web` | The app, a Django project: its settings, validated like the pipeline's (`config.py`), the Argon2id hasher and the URLs. |
-| `adspend.web.clients` | Clients, ad accounts and monthly budgets, checked by the core's rules and by database constraints; the roles and who may manage which client. |
+| `adspend.web.clients` | Clients with their contracts, ad accounts and monthly budgets, checked by the core's rules and by database constraints; the roles and who may manage which client. |
 | `adspend.web.pacing` | The daily pacing snapshots and the alerts, and the rules that open, resolve and acknowledge them. |
-| `adspend.web.api` | The job's API: the clients and budgets out, a day's pacing in, and who may call it. |
+| `adspend.web.api` | The job's API: the clients, budgets and contract terms out, a day's pacing in, and who may call it. |
 | `adspend.web.pages` | The signed-in pages: the dashboard, the alerts, the clients and the budget form. |
+| `scripts/` | `erpnext_dev_site.py`, which readies a new local or CI ERPNext site: its setup wizard, fiscal years and an administrator's key. |
 | `infra/` | Terraform for Google Cloud: the Cloud Run job and its schedule, the app's service and migration job, the datasets and the bucket, the secrets, the four service accounts, the GitHub identity provider and the budget. |
 
 import-linter enforces the layers on every check:
 
 ```
 adspend.cli
+adspend.billing_cli
 adspend.loading | adspend.transform
 adspend.wiring
 adspend.settings | adspend.fakeads
-adspend.ingest
+adspend.ingest | adspend.invoicing
 adspend.connectors | adspend.storage | adspend.synthetic
 adspend.core
 ```
 
 A module may import only from the layers below it. The adapters do not import each other,
 the core imports nothing that does I/O (httpx, duckdb, fastapi, uvicorn, pydantic-settings),
-and the connectors and the service cannot import the fake platforms, so production code never
+and the connectors and the services cannot import the fake platforms, so production code never
 depends on test doubles.
 
 The app is a second program over the same core, with rules of its own:
@@ -121,6 +125,7 @@ flowchart LR
     fct --> pace[client_pacing]
     lb[(landing_budget)] --> sb[stg_budgets]
     sb --> pace
+    cpm --> bill[client_billing_months]
 ```
 
 - The staging views convert integer micros to currency units by multiplying by a decimal, so
@@ -134,6 +139,9 @@ flowchart LR
 - Pacing compares spend through the last complete day with the budget's share for the days
   elapsed. Within 10 % either way is on track; the projection extends the daily average to
   the month. On the first of a month it reports how the previous month ended.
+- `client_billing_months` is `client_platform_months` with the last complete day the build
+  covers, `through_day`. Billing reads both from the model, so how settled a month is comes from
+  the data, not from the clock of whoever runs the bill.
 - A singular test checks that every micro of landed spend reaches the fact table, so a join
   can neither drop nor duplicate a row. dbt unit tests pin the conversion, the metrics and the
   pacing with hand-made inputs.
@@ -157,6 +165,7 @@ flowchart LR
 | --- | --- | --- |
 | `GET /api/v1/clients` | | The active clients with their active ad accounts, in the accounts file's shape. 409 while none has an active account. |
 | `GET /api/v1/budgets` | | The active clients' budgets, in the budgets file's shape. |
+| `GET /api/v1/billing-terms` | | Every client with a fee, inactive ones included, with its contract terms. |
 | `PUT /api/v1/pacing/<YYYY-MM-DD>` | The pacing rows through that day | The clients stored, the ones the app does not know, and the alerts opened, resolved and still open. 400 for rows that break the core's rules, repeat a client or belong to another day. |
 
 Every endpoint answers 401 without a credential the app can check, 403 for a caller that may
@@ -190,7 +199,55 @@ rules that need no platform knowledge are also named database constraints, for a
 skips the form: a client id of the right form, one account per platform and id, a known
 platform, a currency code, a lookback of 1 to 90 days, conversions that name something to count
 and none set on Google Ads, which counts its own, one budget per client and month, on the first
-of the month and never negative.
+of the month and never negative, and a contract's fee from 0 to 100 %, its minimum never
+negative and its payment within 120 days. The contract's columns that may not be empty also keep
+their defaults in the database, so the previous release can still add clients while a deploy
+migrates ahead of it.
+
+## Billing
+
+```mermaid
+flowchart LR
+    terms[Contract terms: the app or the accounts file] --> statements
+    mart[(client_billing_months)] --> settled{Settled?}
+    settled -- yes --> statements[Statements]
+    statements --> invoicing[invoicing]
+    invoicing -- the billing user's key --> erpnext[(ERPNext: customers and draft invoices)]
+    accountant[Accountant] -- checks, submits --> erpnext
+```
+
+1. `adspend bill` takes the month (by default the one before today in Kyiv) and reads its spend
+   and `through_day` from `client_billing_months`. Unless the data covers
+   `ADSPEND_BILLING__SETTLE_DAYS` days past the month's end, it stops and says when it will.
+2. The contract terms come from the app's `GET billing-terms`, or from the accounts file's billing
+   tables. `core.billing.statements` makes a statement for each client with terms and spend:
+   a line per platform for the spend when the agency bought the media, then the fee, the share of
+   the month's spend rounded half up to kopecks or the minimum, whichever is more. The others are
+   listed as skipped with the reason.
+3. For each statement, one after another, `invoicing` finds the customer whose
+   `adspend_client_id` is the client's id. Without one it creates one, unless a customer of that
+   name exists that is linked to no client: that may be the client entered by hand, so the
+   statement fails with a message for the accountant instead.
+4. It finds the invoice whose `adspend_billing_key` is the client and month. None: it makes the
+   draft. Otherwise `core.invoices.plan` decides: a draft the billing user saved last is updated
+   when it differs from the statement, sending the version it read so that a save in between is
+   refused rather than overwritten; a draft someone else saved, a submitted and a cancelled
+   invoice are left, and a submitted one is compared by its amounts per kind of line.
+5. A failed statement is reported and the others go on; only a key ERPNext refuses stops the run.
+   The exit status is 1 when any statement failed.
+
+The invoice is dated the month's last day with its posting date set, so the revenue falls in that
+month, and is due the contract's payment days after it. Amounts go to ERPNext as decimal strings,
+exactly as the statement has them.
+
+`adspend erpnext setup` runs once with a System Manager's key and makes what this needs: the two
+unique custom fields, the items `ADSPEND-SPEND` and `ADSPEND-FEE`, the role `Adspend Billing`
+with exactly its rights (read, write and create sales invoices and customers, read items and
+accounts) and the billing user with that role alone. It reads each thing first, so a second run
+changes nothing; it sets back rights and field flags that drifted, and stops at what it would
+have to break: a field of the same name of another type, a disabled item, a role or a user given
+more. The billing user's key, made when the user has none or with `--new-key`, goes to a file only
+its owner can read and is never printed.
 
 ## Deployment
 
@@ -277,6 +334,11 @@ flowchart LR
   checks Google identity tokens, so no secret is shared. Postgres runs on Neon's free plan rather
   than Cloud SQL, which bills an instance all month.
   [ADR 5](docs/adr/0005-django-app-on-neon-and-the-job-api.md) has the reasons.
+- **Billing as ERPNext drafts from settled months.** The warehouse decides the amounts, the
+  contract in the app decides the terms, and an accountant decides what reaches the ledger. A
+  unique key per client and month makes a repeated run safe, and the run's user can write
+  nothing but customers and drafts.
+  [ADR 6](docs/adr/0006-billing-in-erpnext-as-drafts.md) has the reasons.
 
 ## Errors and retries
 
@@ -288,6 +350,11 @@ flowchart LR
 | Format | anything that does not parse into the expected models | Fails the account: usually an API change, which a retry would not fix. |
 | Contract | wrong currency, rows outside the window, repeated campaign days | Fails the account after archiving the raw pages; nothing is written. |
 | Storage | BigQuery or Cloud Storage refuses a write, after the client library's own retries | Fails the account; the staging table is dropped, and a window is never half replaced. |
+
+ERPNext answers its refusals with the exception's class, which the connector keeps as the error's
+kind. 429, the 5xx of a gateway and Frappe's deadlocks (508) are retried; an exception Frappe
+names with a 500 is a bug or bad data and is not; 401 stops the billing run, since every
+statement would fail the same way; anything else fails that statement with ERPNext's message.
 
 Anything else is a bug and stops the run with a traceback.
 
@@ -342,6 +409,12 @@ and the staff's sign-ins to the app.
 - **The app's secrets:** the database URL and Django's key live in Secret Manager, readable only
   by `adspend-web`, and reach the service as environment variables when an instance starts. The
   connection to Neon requires TLS.
+- **ERPNext keys:** the billing run signs in as a user whose only role reads and writes customers
+  and draft invoices; it cannot submit, cancel, delete or export, so its key cannot touch the
+  ledger. The administrator's key is needed only for the setup. Keys go over HTTPS, or plain HTTP
+  to this machine alone; the billing user's key is written to a file of mode 0600 and never
+  printed, since command output ends up in tickets and chats. The local ERPNext publishes its
+  port on loopback only.
 - **Supply chain:** dependencies install from `uv.lock`, the Terraform provider from its lock
   file, CI actions are pinned to commit SHAs, `pip-audit` checks everything the images install,
   and checkov checks the Terraform and the workflows on every push.
@@ -364,6 +437,9 @@ and the staff's sign-ins to the app.
 - **A new field on a client, account or budget:** the field and its rule in the core's model,
   the Django field with a named constraint, a migration, and a test that breaks the constraint
   in the database.
+- **Another accounting system:** an adapter for `InvoiceBook` with its setup; the statements and
+  `invoicing` stay as they are. Its tests run the billing scenarios against its fake and the
+  real one, as `tests/test_invoicing.py` does for ERPNext.
 
 ## Operations
 
@@ -391,6 +467,11 @@ and the staff's sign-ins to the app.
   update-traffic adspend-web --region=us-central1 --to-revisions=<revision>=100`. Migrations are
   not undone; they only added what the old revision ignores. The next release moves the traffic
   to its own revision again.
+- Billing a month: `adspend bill --dry-run` shows the statements, `adspend bill` writes the drafts.
+  Running it again is safe. A month whose spend changed after its invoices were submitted shows
+  `differs` for them; the difference is settled in ERPNext.
+- A new billing key, if the old one may have leaked: `adspend erpnext setup --new-key` with the
+  administrator's key; the old secret stops working at once.
 - A new database password or Django key: add a secret version, then deploy a new revision
   (`gcloud run services update adspend-web --region=us-central1`) so instances read it. A new
   Django key signs everyone out.

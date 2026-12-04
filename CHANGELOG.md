@@ -3,6 +3,46 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 uses [semantic versioning](https://semver.org/).
 
+## [0.5.0] - 2026-12-04
+
+### Added
+
+- Monthly billing: `adspend bill` turns a settled month's spend into a statement per client
+  from its contract (a line per platform for the spend when the agency bought the media, then
+  the fee: a share of the month's spend rounded half up to kopecks, at least the monthly
+  minimum) and writes each to ERPNext v16 as a draft sales invoice dated the month's last day.
+  `--dry-run` shows the statements, `--month` bills another month than the last.
+- A month is billed once the warehouse covers `ADSPEND_BILLING__SETTLE_DAYS` (3) days past its
+  end; the new model `client_billing_months` carries the spend with the last day the data
+  covers. Readers for it on DuckDB and BigQuery.
+- Running a month again is safe: the run finds the invoice it made by a unique billing key,
+  updates a draft it saved last, refusing to overwrite a save in between, and leaves alone a
+  draft someone else saved, a submitted invoice and a cancelled one. For a submitted invoice it
+  says whether the amounts still match. Customers are linked by client id, and one of the
+  client's name that is linked to no client is not taken over.
+- `adspend erpnext setup`, with a System Manager's key: two unique custom fields, the items for
+  spend and fee, the role `Adspend Billing` (read, write and create customers and sales invoices,
+  read items and accounts, nothing else) and the billing user with that role alone. A second run
+  changes nothing; the billing user's key goes to a file only its owner can read and is never
+  printed. `--new-key` replaces it.
+- Contract terms per client: the fee in per cent, a monthly minimum, whether the spend is
+  invoiced on, and the days to pay. In the app they are fields of the client with database
+  constraints, edited in the admin and shown on the client's page, and `GET
+  /api/v1/billing-terms` serves them; in the accounts file, an optional `[clients.billing]`
+  table, which `seed_demo` loads. The synthetic clients have one each.
+- ERPNext v16 in Docker under the `erpnext` profile, as frappe_docker runs it, with
+  `scripts/erpnext_dev_site.py` for its setup wizard, fiscal years and an administrator's key;
+  `make erpnext-up`, `erpnext-setup`, `bill`, `erpnext-test` and `erpnext-down`.
+- CI creates a new ERPNext site, sets it up, bills November 2026 from synthetic data twice and
+  runs the billing tests against it. The same tests run against a fake of ERPNext's API on every
+  check, so the fake cannot drift from the real one unnoticed.
+- Decision record 6 and the ERPNext guide, `docs/setup/erpnext.md`.
+
+### Changed
+
+- The accounts file reads numbers with a fraction as exact decimals.
+- The platforms' names for people (Google Ads, Meta, TikTok) are defined once, in the core.
+
 ## [0.4.0] - 2026-12-03
 
 ### Added
@@ -136,6 +176,7 @@ uses [semantic versioning](https://semver.org/).
 - A Docker image and a Compose stack, and CI with lint, import rules, strict types, tests,
   branch coverage, a dependency audit and a Docker run.
 
+[0.5.0]: https://github.com/lecorrr/adspend-platform/releases/tag/v0.5.0
 [0.4.0]: https://github.com/lecorrr/adspend-platform/releases/tag/v0.4.0
 [0.3.0]: https://github.com/lecorrr/adspend-platform/releases/tag/v0.3.0
 [0.2.0]: https://github.com/lecorrr/adspend-platform/releases/tag/v0.2.0
