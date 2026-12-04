@@ -38,6 +38,16 @@
     <p class="empty">No ad accounts: the daily run skips this client until a lead adds one.</p>
   {% endif %}
 
+  <h2>Contract</h2>
+  {% if client.fee_percent is not None %}
+    <p>A fee of {{ client.fee_percent|share }} of the month's ad spend{% if client.minimum_fee_uah %},
+      at least {{ client.minimum_fee_uah|kopecks }} UAH{% endif %}.
+      {% if client.invoices_spend %}The agency buys the media and invoices the spend on.{% else %}The client pays the platforms itself and is invoiced the fee alone.{% endif %}
+      Invoices are due {{ client.payment_days }} day{{ client.payment_days|pluralize }} after the month's end.</p>
+  {% else %}
+    <p class="empty">No contract terms: billing skips this client until a lead adds them.</p>
+  {% endif %}
+
   <h2>Monthly budgets</h2>
   <div class="scroll fit">
     <table class="compact">

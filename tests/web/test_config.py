@@ -10,7 +10,7 @@ import pytest
 
 from adspend.core.errors import ConfigError
 from adspend.web.config import WebSettings, database_from_url, load_web_settings
-from adspend.web.pacing.templatetags.display import kopecks, label, percent, uah
+from adspend.web.pacing.templatetags.display import kopecks, label, percent, share, uah
 
 KEY = "k" * 60
 
@@ -174,5 +174,5 @@ def test_amounts_are_whole_hryvnias_with_spaced_thousands(
 def test_kopecks_ratios_and_labels() -> None:
     assert kopecks(Decimal("650000")) == "650\N{THIN SPACE}000.00"
     assert percent(Decimal("1.146")) == "114.6\N{NO-BREAK SPACE}%"
-    assert (kopecks(None), percent(None)) == ("-", "-")
+    assert (kopecks(None), percent(None), share(None)) == ("-", "-", "-")
     assert label("no_budget") == "no budget"

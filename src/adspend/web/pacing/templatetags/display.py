@@ -1,5 +1,5 @@
-"""How the pages show values: hryvnias with thousands separated, pacing in per cent, and
-statuses as words."""
+"""How the pages show values: hryvnias with thousands separated, pacing and fees in per cent,
+and statuses as words."""
 
 from decimal import ROUND_HALF_EVEN, Decimal
 
@@ -34,6 +34,14 @@ def percent(value: Decimal | None) -> str:
     if value is None:
         return _MISSING
     return f"{(value * 100).quantize(Decimal('0.1'), rounding=ROUND_HALF_EVEN)}\N{NO-BREAK SPACE}%"
+
+
+@register.filter
+def share(value: Decimal | None) -> str:
+    """A share already in per cent, without trailing zeros: 12.50 is "12.5 %"."""
+    if value is None:
+        return _MISSING
+    return f"{value.normalize():f}\N{NO-BREAK SPACE}%"
 
 
 @register.filter

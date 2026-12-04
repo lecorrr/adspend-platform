@@ -24,6 +24,7 @@ from google.auth import jwt as google_jwt
 from adspend.connectors.app import AppApi, static_token
 from adspend.connectors.http import Http, RetryPolicy
 from adspend.core.accounts import parse_accounts_document
+from adspend.core.billing import BillingTerms, parse_billing_terms_document
 from adspend.core.budgets import parse_budgets_document
 from adspend.core.models import Budget
 from adspend.core.pacing import PacingStatus, pacing_document
@@ -159,7 +160,12 @@ def test_with_neither_a_token_nor_callers_configured_nothing_gets_in() -> None:
 
 @pytest.mark.parametrize(
     ("method", "path"),
-    [("post", "/api/v1/clients"), ("put", "/api/v1/budgets"), ("get", "/api/v1/pacing/2026-12-02")],
+    [
+        ("post", "/api/v1/clients"),
+        ("put", "/api/v1/budgets"),
+        ("post", "/api/v1/billing-terms"),
+        ("get", "/api/v1/pacing/2026-12-02"),
+    ],
 )
 def test_each_endpoint_answers_one_method(method: str, path: str) -> None:
     answer = getattr(Browser(), method)(path, headers={"Authorization": f"Bearer {TOKEN}"})
@@ -223,6 +229,36 @@ def test_budgets_are_every_active_clients_as_the_job_parses_them(
         Budget("kvitka", date(2027, 1, 1), 1_500_000),
     )
     assert answer.json()["budgets"][0]["budget_uah"] == "650000.00"
+
+
+def test_billing_terms_are_every_client_with_a_fee_even_inactive_as_billing_parses_them(
+    kvitka: Client, nordic: Client
+) -> None:
+    Client.objects.filter(pk=kvitka.pk).update(
+        fee_percent=Decimal("12.5"), minimum_fee_uah=Decimal(15000), invoices_spend=True
+    )
+    Client.objects.filter(pk=nordic.pk).update(fee_percent=Decimal(10), is_active=False)
+    Client.objects.create(slug="prospect", name="Prospect, no contract yet")
+
+    answer = _get(Browser(), "/api/v1/billing-terms")
+
+    assert parse_billing_terms_document(answer.json(), "the app") == (
+        BillingTerms("kvitka", "Kvitka Flowers", Decimal("12.5"), Decimal(15000), True, 10),
+        BillingTerms("nordic-gear", "Nordic Gear", Decimal(10), Decimal(0), False, 10),
+    )
+    assert answer.json()["clients"][0]["billing"]["fee_percent"] == "12.50"
+
+
+def test_billing_terms_need_the_same_token_as_the_rest() -> None:
+    assert _get(Browser(), "/api/v1/billing-terms", token=None).status_code == 401
+
+
+def test_the_clients_document_carries_no_contract_terms(kvitka: Client) -> None:
+    Client.objects.filter(pk=kvitka.pk).update(fee_percent=Decimal("12.5"))
+
+    (client,) = _get(Browser(), "/api/v1/clients").json()["clients"]
+
+    assert "billing" not in client
 
 
 @pytest.mark.usefixtures("kvitka", "nordic")

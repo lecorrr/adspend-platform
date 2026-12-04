@@ -1,4 +1,5 @@
-"""`adspend-web seed_demo`: the synthetic clients, ad accounts and budgets, for a demo.
+"""`adspend-web seed_demo`: the synthetic clients with their contracts, ad accounts and budgets,
+for a demo.
 
 They are the ones the fake platforms generate data for, so with the app as the daily job's source
 the first run lands the same numbers the local demo shows. Running it again changes nothing.
@@ -11,7 +12,7 @@ from typing import Any
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
-from adspend.core.accounts import read_accounts_toml
+from adspend.core.accounts import BillingIn, read_accounts_toml
 from adspend.core.budgets import parse_budgets_csv
 from adspend.core.errors import ConfigError
 from adspend.core.money import from_micros
@@ -38,7 +39,8 @@ class Command(BaseCommand):
             accounts = 0
             for entry in document.clients:
                 client, _ = Client.objects.update_or_create(
-                    slug=entry.id, defaults={"name": entry.name, "is_active": True}
+                    slug=entry.id,
+                    defaults={"name": entry.name, "is_active": True, **_contract(entry.billing)},
                 )
                 clients[entry.id] = client
                 for account in entry.accounts:
@@ -69,6 +71,18 @@ class Command(BaseCommand):
         self.stdout.write(
             f"{len(clients)} clients, {accounts} ad accounts and {len(budgets)} budgets loaded"
         )
+
+
+def _contract(billing: BillingIn | None) -> dict[str, Any]:
+    """The client's contract fields; a client without a billing table has no fee."""
+    if billing is None:
+        return {"fee_percent": None}
+    return {
+        "fee_percent": billing.fee_percent,
+        "minimum_fee_uah": billing.minimum_fee_uah,
+        "invoices_spend": billing.invoices_spend,
+        "payment_days": billing.payment_days,
+    }
 
 
 def _read(path: Path) -> str:

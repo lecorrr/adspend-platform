@@ -1,5 +1,5 @@
-"""The admin, for leads: clients and their ad accounts. Budgets are set on the client pages,
-where the account manager check applies; here they can be read."""
+"""The admin, for leads: clients with their contracts, and their ad accounts. Budgets are set on
+the client pages, where the account manager check applies; here they can be read."""
 
 from django.contrib import admin
 from django.http import HttpRequest
@@ -16,9 +16,20 @@ class AdAccountInline(admin.TabularInline[AdAccount, Client]):
 
 @admin.register(Client)
 class ClientAdmin(admin.ModelAdmin[Client]):
-    list_display = ["name", "slug", "account_manager", "is_active"]
-    list_filter = ["is_active", "account_manager"]
+    list_display = ["name", "slug", "account_manager", "fee_percent", "is_active"]
+    list_filter = ["is_active", "account_manager", "invoices_spend"]
     search_fields = ["name", "slug"]
+    fieldsets = [
+        (None, {"fields": ["slug", "name", "account_manager", "is_active"]}),
+        (
+            "Contract",
+            {
+                "fields": ["fee_percent", "minimum_fee_uah", "invoices_spend", "payment_days"],
+                "description": "What the monthly billing invoices. Without a fee the client "
+                "is not billed.",
+            },
+        ),
+    ]
     inlines = [AdAccountInline]
 
     def get_readonly_fields(

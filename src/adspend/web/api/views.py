@@ -1,4 +1,5 @@
-"""The API's three endpoints. Each answers JSON, errors included: {"error": "..."}."""
+"""The API's endpoints: the clients, the budgets and the contract terms the jobs read, and the
+day's pacing the daily job sends. Each answers JSON, errors included: {"error": "..."}."""
 
 import json
 import logging
@@ -15,7 +16,11 @@ from pydantic import ValidationError
 from adspend.core.errors import ConfigError
 from adspend.core.pacing import parse_pacing_document
 from adspend.web.api.auth import Forbidden, Unauthenticated, VerifierUnavailable, caller
-from adspend.web.api.documents import budgets_document, clients_document
+from adspend.web.api.documents import (
+    billing_terms_document,
+    budgets_document,
+    clients_document,
+)
 from adspend.web.pacing.alerts import receive_pacing
 
 log = logging.getLogger(__name__)
@@ -72,6 +77,12 @@ def clients(request: HttpRequest) -> JsonResponse:
 @api("GET")
 def budgets(request: HttpRequest) -> JsonResponse:
     return JsonResponse(budgets_document())
+
+
+@api("GET")
+def billing_terms(request: HttpRequest) -> JsonResponse:
+    # The database holds every rule of the terms as a constraint, so each row parses.
+    return JsonResponse(billing_terms_document())
 
 
 @api("PUT")

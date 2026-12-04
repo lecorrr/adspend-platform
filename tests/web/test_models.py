@@ -230,3 +230,60 @@ def test_the_database_refuses_an_alert_in_an_impossible_state(
         "last_seen_on": DAY,
     }
     _violates(constraint, lambda: PacingAlert.objects.create(**{**values, **fields}))
+
+
+# The contract
+
+
+def test_a_contract_the_accounts_file_would_refuse_is_refused_on_its_fields(acme: Client) -> None:
+    acme.fee_percent = Decimal("12.555")
+    acme.payment_days = 121
+
+    with pytest.raises(ValidationError) as raised:
+        acme.full_clean()
+
+    assert set(raised.value.message_dict) == {"fee_percent", "payment_days"}
+
+
+def test_without_a_fee_the_other_terms_are_not_checked_and_there_is_no_contract(
+    acme: Client,
+) -> None:
+    acme.invoices_spend = True
+
+    acme.full_clean()
+
+    assert acme.billing_input() is None
+
+
+@pytest.mark.parametrize(
+    ("fields", "constraint"),
+    [
+        ({"fee_percent": Decimal("100.01")}, "clients_fee_percent_0_to_100"),
+        ({"fee_percent": Decimal("-0.01")}, "clients_fee_percent_0_to_100"),
+        ({"minimum_fee_uah": Decimal("-1")}, "clients_minimum_fee_not_negative"),
+        ({"payment_days": 121}, "clients_payment_days_up_to_120"),
+    ],
+)
+def test_the_database_refuses_a_contract_that_breaks_a_rule(
+    fields: dict[str, Any], constraint: str
+) -> None:
+    _violates(constraint, lambda: Client.objects.create(slug="acme", name="Acme", **fields))
+
+
+def test_a_client_added_by_sql_that_knows_nothing_of_contracts_gets_the_defaults() -> None:
+    """What the app's previous version writes while a deploy migrates ahead of it."""
+    from django.db import connection
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "INSERT INTO clients_client (slug, name, is_active, created_at, updated_at) "
+            "VALUES ('old', 'Old Version', true, now(), now())"
+        )
+
+    old = Client.objects.get(slug="old")
+    assert (old.fee_percent, old.minimum_fee_uah, old.invoices_spend, old.payment_days) == (
+        None,
+        Decimal("0.00"),
+        False,
+        10,
+    )

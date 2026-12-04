@@ -1,10 +1,11 @@
-"""The agency's clients, their ad accounts and their monthly budgets.
+"""The agency's clients with their contract terms, their ad accounts and their monthly budgets.
 
 The rules are the core's: each model checks itself with the input model the accounts file and
 the budgets file are parsed with, so the app cannot hold anything the job would refuse. The
 database keeps the same rules as constraints, which also hold for writes that skip the forms.
 """
 
+from decimal import Decimal
 from typing import Any
 
 from django.conf import settings
@@ -16,7 +17,7 @@ from django.db.models import Q
 from django.urls import reverse
 from pydantic import BaseModel, ValidationError
 
-from adspend.core.accounts import AccountIn, check_client_id
+from adspend.core.accounts import AccountIn, BillingIn, check_client_id
 from adspend.core.budgets import BudgetIn
 from adspend.core.models import DEFAULT_LOOKBACK_DAYS
 from adspend.core.platforms import Platform as CorePlatform
@@ -46,7 +47,41 @@ class Client(models.Model):
     is_active = models.BooleanField(
         "active",
         default=True,
-        help_text="An inactive client is left out of the daily run, with its accounts.",
+        help_text="An inactive client is left out of the daily run, with its accounts. It is "
+        "still billed for the months it had spend.",
+    )
+    # The contract, which the monthly billing applies. The columns that may not be empty keep
+    # their defaults in the database too, so the app's previous version can still add clients
+    # while a deploy runs the migration ahead of it.
+    fee_percent = models.DecimalField(
+        "fee, %",
+        max_digits=5,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="The agency's fee as a share of the month's ad spend, 0 to 100. Empty: the "
+        "client is not billed.",
+    )
+    minimum_fee_uah = models.DecimalField(
+        "minimum fee, UAH",
+        max_digits=14,
+        decimal_places=2,
+        default=Decimal(0),
+        db_default=Decimal(0),
+        help_text="The least the fee comes to in a month with spend.",
+    )
+    invoices_spend = models.BooleanField(
+        "invoices the spend",
+        default=False,
+        db_default=False,
+        help_text="On: the agency buys the media and invoices the spend on. Off: the client pays "
+        "the platforms itself and is invoiced the fee alone.",
+    )
+    payment_days = models.PositiveSmallIntegerField(
+        "payment, days",
+        default=10,
+        db_default=10,
+        help_text="Days after the month's last day until the invoice is due, 0 to 120.",
     )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -60,6 +95,16 @@ class Client(models.Model):
             models.CheckConstraint(
                 condition=Q(slug__regex=_CLIENT_ID), name="clients_slug_is_a_client_id"
             ),
+            models.CheckConstraint(
+                condition=Q(fee_percent__isnull=True) | Q(fee_percent__gte=0, fee_percent__lte=100),
+                name="clients_fee_percent_0_to_100",
+            ),
+            models.CheckConstraint(
+                condition=Q(minimum_fee_uah__gte=0), name="clients_minimum_fee_not_negative"
+            ),
+            models.CheckConstraint(
+                condition=Q(payment_days__lte=120), name="clients_payment_days_up_to_120"
+            ),
         ]
 
     def __str__(self) -> str:
@@ -69,17 +114,37 @@ class Client(models.Model):
         return reverse("client", args=[self.slug])
 
     def clean(self) -> None:
+        errors: dict[str, list[str]] = {}
         try:
             check_client_id(self.slug)
         except ValueError as e:
-            raise DjangoValidationError({"slug": str(e)}) from e
+            errors["slug"] = [str(e)]
+        billing = self.billing_input()
+        if billing is not None:
+            try:
+                _checked(BillingIn, billing, {})
+            except DjangoValidationError as e:
+                errors.update(e.message_dict)
+        if errors:
+            raise DjangoValidationError(errors)
+
+    def billing_input(self) -> dict[str, Any] | None:
+        """The contract as the accounts file's billing table writes it; None without a fee."""
+        if self.fee_percent is None:
+            return None
+        return {
+            "fee_percent": self.fee_percent,
+            "minimum_fee_uah": self.minimum_fee_uah,
+            "invoices_spend": self.invoices_spend,
+            "payment_days": self.payment_days,
+        }
 
 
 class AdAccount(models.Model):
     class Platform(models.TextChoices):
-        GOOGLE_ADS = CorePlatform.GOOGLE_ADS.value, "Google Ads"
-        META = CorePlatform.META.value, "Meta"
-        TIKTOK = CorePlatform.TIKTOK.value, "TikTok"
+        GOOGLE_ADS = CorePlatform.GOOGLE_ADS.value, CorePlatform.GOOGLE_ADS.label
+        META = CorePlatform.META.value, CorePlatform.META.label
+        TIKTOK = CorePlatform.TIKTOK.value, CorePlatform.TIKTOK.label
 
     client = models.ForeignKey(Client, on_delete=models.PROTECT, related_name="accounts")
     platform = models.CharField(max_length=16, choices=Platform)

@@ -1,3 +1,4 @@
+import re
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
@@ -166,6 +167,45 @@ def test_the_client_page_shows_its_accounts_budgets_and_this_months_pacing(
     assert 'href="/clients/kvitka/budgets/2027-01/">Set</a>' in page
     assert 'href="/clients/kvitka/budgets/2026-12/">Change</a>' in page
     assert "2 December" in page
+
+
+@pytest.mark.parametrize(
+    ("terms", "said"),
+    [
+        (
+            {
+                "fee_percent": Decimal("12.50"),
+                "minimum_fee_uah": Decimal(15000),
+                "invoices_spend": True,
+            },
+            [
+                "A fee of 12.5\N{NO-BREAK SPACE}% of the month's ad spend,",
+                "at least 15\N{THIN SPACE}000.00 UAH.",
+                "The agency buys the media and invoices the spend on.",
+                "Invoices are due 10 days after the month's end.",
+            ],
+        ),
+        (
+            {"fee_percent": Decimal(10), "payment_days": 1},
+            [
+                "A fee of 10\N{NO-BREAK SPACE}% of the month's ad spend.",
+                "The client pays the platforms itself and is invoiced the fee alone.",
+                "due 1 day after",
+            ],
+        ),
+        ({}, ["No contract terms: billing skips this client until a lead adds them."]),
+    ],
+)
+def test_the_client_page_says_the_contract_in_words(
+    viewer: User, kvitka: Client, terms: dict[str, object], said: list[str]
+) -> None:
+    Client.objects.filter(pk=kvitka.pk).update(**terms)
+
+    # Lines joined, keeping the no-break and thin spaces the numbers carry.
+    page = re.sub(r"[ \n]+", " ", _signed_in(viewer).get("/clients/kvitka/").content.decode())
+
+    for words in said:
+        assert words in page
 
 
 def test_a_viewer_gets_no_links_to_change_budgets(viewer: User, kvitka: Client) -> None:
