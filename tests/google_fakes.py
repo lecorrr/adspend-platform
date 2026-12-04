@@ -40,6 +40,8 @@ class FakeBigQuery:
     pacing: list[Mapping[str, object]] = field(default_factory=list)
     # client_billing_months, every month; reads filter it by the month parameter.
     billing_months: list[Mapping[str, object]] = field(default_factory=list)
+    # What a read of a model answers, by the model's name, whatever its clauses.
+    rows: dict[str, list[Mapping[str, object]]] = field(default_factory=dict)
     # A failure for the first statement or load whose text contains the key.
     failures: dict[str, Exception] = field(default_factory=dict)
     statements: list[Statement] = field(default_factory=list)
@@ -106,6 +108,9 @@ class FakeBigQuery:
             self._merge()
         if "SELECT version" in sql:
             return FakeJob([{"version": version} for version in sorted(self.applied)], error)
+        for model, rows in self.rows.items():
+            if f".{model}`" in sql:
+                return FakeJob(list(rows), error)
         if "row_count" in sql:
             return FakeJob(self.totals, error)
         if "client_pacing" in sql:

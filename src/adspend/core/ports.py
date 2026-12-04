@@ -21,6 +21,14 @@ from adspend.core.models import (
 )
 from adspend.core.pacing import PacingRow
 from adspend.core.platforms import Platform
+from adspend.core.warehouse import (
+    BudgetRow,
+    CampaignOrder,
+    CampaignRow,
+    ClientInfo,
+    DayRow,
+    MonthRow,
+)
 
 
 class CampaignSource(Protocol):
@@ -86,6 +94,35 @@ class MonthlySpendSource(Protocol):
 
 class ReportsSource(PacingSource, MonthlySpendSource, Protocol):
     """The models dbt built, read back."""
+
+
+class WarehouseReader(PacingSource, Protocol):
+    """The models the assistant's tools read, as the last dbt build left them. Every read covers
+    complete days only, through `through_day`."""
+
+    def through_day(self) -> date | None:
+        """The last complete day the models cover; None before the first build."""
+        ...
+
+    def clients(self) -> tuple[ClientInfo, ...]: ...
+
+    def months(
+        self, client_id: str | None, first: date, last: date, by_platform: bool
+    ) -> tuple[MonthRow, ...]:
+        """The months from `first` to `last`, given by their first days; all clients for None."""
+        ...
+
+    def budgets(self, client_id: str | None, first: date, last: date) -> tuple[BudgetRow, ...]: ...
+
+    def days(
+        self, client_id: str, first: date, last: date, platform: Platform | None
+    ) -> tuple[DayRow, ...]: ...
+
+    def campaigns(
+        self, client_id: str, first: date, last: date, order: CampaignOrder, limit: int
+    ) -> tuple[CampaignRow, ...]:
+        """The client's campaigns over the days, the highest by `order` first."""
+        ...
 
 
 class InvoiceBook(Protocol):

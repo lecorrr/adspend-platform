@@ -77,6 +77,18 @@ models:
           arguments:
             columns: ["client_id", "platform", "month"]
 
+  - name: client_budgets
+    description: Each client's budget per month in UAH, as the app or the budgets file set it.
+    columns:
+      - name: month
+        data_tests: [month_start]
+      - name: budget_uah
+        data_tests: [not_null, non_negative]
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: ["client_id", "month"]
+
   - name: warehouse_as_of
     description: >
       One row: the day the build is as of, and the last complete day before it, through which the

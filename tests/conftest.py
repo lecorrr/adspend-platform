@@ -5,14 +5,26 @@ from pathlib import Path
 import httpx
 import pytest
 
+from adspend import loading, transform
 from adspend.connectors.erpnext import ErpNext, ErpNextConfig, ErpNextInvoices
 from adspend.connectors.erpnext_setup import new_key, set_up
 from adspend.connectors.http import Http, RetryPolicy
-from adspend.core.models import Client
+from adspend.core.models import Client, Run
 from adspend.fakeads import Failures, create_app
+from adspend.settings import Settings
 from adspend.synthetic import SyntheticAds
 from tests.erpnext_sites import Site, fake_site, real_site
-from tests.support import AS_OF, BILLING_USER, Clock, Sleeps, load_clients
+from tests.support import (
+    AS_OF,
+    BILLING_USER,
+    EVAL_ACCOUNTS,
+    EVAL_AS_OF,
+    ROOT,
+    SYNTHETIC_BUDGETS,
+    Clock,
+    Sleeps,
+    load_clients,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -31,6 +43,29 @@ def _isolated(
 @pytest.fixture(scope="session")
 def clients() -> tuple[Client, ...]:
     return load_clients()
+
+
+@pytest.fixture(scope="session")
+def eval_warehouse(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The eval warehouse as `make eval-data` builds it, through the real dbt models: the eval
+    clients' synthetic data as of 4 December 2026. Built once; every reader opens it read-only."""
+    settings = Settings(
+        _env_file=None,
+        warehouse="duckdb",
+        data_dir=tmp_path_factory.mktemp("eval") / "data",
+        accounts_file=EVAL_ACCOUNTS,
+        budgets_file=SYNTHETIC_BUDGETS,
+        transform_dir=ROOT / "transform",
+    )
+    run = Run.start()
+    clients = loading.clients(settings)
+    landed = loading.land_synthetic(settings, run, clients, EVAL_AS_OF, 126, seed=42)
+    assert not landed.accounts.failed
+    assert loading.land_clients(settings, run, clients).error is None
+    assert loading.land_budgets(settings, run, loading.budgets(settings)).error is None
+    built = transform.run(transform.build_command(settings, EVAL_AS_OF), settings)
+    assert built == 0, "dbt could not build the eval warehouse; its output is above"
+    return settings.data_dir / "analytics.duckdb"
 
 
 @pytest.fixture(scope="session")

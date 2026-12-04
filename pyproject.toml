@@ -36,6 +36,11 @@ transform-bigquery = [
     "dbt-bigquery>=1.12.4,<1.13",
 ]
 
+# The MCP server over the warehouse's models. The Cloud Run service runs it from the job's image.
+mcp = [
+    "mcp>=2.3,<3",
+]
+
 # The app on Cloud Run: clients, budgets, pacing and alerts, on Postgres.
 web = [
     "argon2-cffi>=25.1,<26",
@@ -58,7 +63,7 @@ adspend-web = "adspend.web.manage:main"
 [dependency-groups]
 dev = [
     # The tests run the fake platforms in process; every adapter and the models are developed here.
-    "adspend-platform[fakeads,gcp,transform,web]",
+    "adspend-platform[fakeads,gcp,mcp,transform,web]",
     "coverage[toml]>=7.17.4,<8",
     # The app's tests sign Google-style identity tokens with a key of their own.
     "cryptography>=51,<52",
@@ -105,6 +110,7 @@ max-args = 8
 "tests/live/**" = ["S101", "S105", "S106", "S107", "S311", "PLR0913", "S608"]
 "src/adspend/cli.py" = ["T20"]
 "src/adspend/billing_cli.py" = ["T20"]
+"src/adspend/assistant_cli.py" = ["T20"]
 "scripts/**" = ["T20"]
 # The synthetic generator draws pseudo-random numbers on purpose; nothing here is security.
 "src/adspend/synthetic/**" = ["S311"]
@@ -185,11 +191,11 @@ name = "Layers: entry points, services, adapters, core"
 type = "layers"
 layers = [
     "adspend.cli",
-    "adspend.billing_cli",
+    "adspend.billing_cli | adspend.assistant_cli",
     "adspend.loading | adspend.transform",
     "adspend.wiring",
     "adspend.settings | adspend.fakeads",
-    "adspend.ingest | adspend.invoicing",
+    "adspend.ingest | adspend.invoicing | adspend.warehouse_tools",
     "adspend.connectors | adspend.storage | adspend.synthetic",
     "adspend.core",
 ]
@@ -203,7 +209,7 @@ modules = ["adspend.connectors", "adspend.storage", "adspend.synthetic"]
 name = "The core has no I/O dependencies"
 type = "forbidden"
 source_modules = ["adspend.core"]
-forbidden_modules = ["httpx", "duckdb", "fastapi", "uvicorn", "pydantic_settings"]
+forbidden_modules = ["httpx", "duckdb", "fastapi", "uvicorn", "pydantic_settings", "mcp"]
 
 [[tool.importlinter.contracts]]
 name = "The pipeline knows the app only by its API"
@@ -211,6 +217,7 @@ type = "forbidden"
 source_modules = [
     "adspend.cli",
     "adspend.billing_cli",
+    "adspend.assistant_cli",
     "adspend.loading",
     "adspend.transform",
     "adspend.wiring",
@@ -218,6 +225,7 @@ source_modules = [
     "adspend.fakeads",
     "adspend.ingest",
     "adspend.invoicing",
+    "adspend.warehouse_tools",
     "adspend.connectors",
     "adspend.storage",
     "adspend.synthetic",
@@ -232,6 +240,8 @@ source_modules = ["adspend.web"]
 forbidden_modules = [
     "adspend.cli",
     "adspend.billing_cli",
+    "adspend.assistant_cli",
+    "adspend.warehouse_tools",
     "adspend.loading",
     "adspend.transform",
     "adspend.wiring",

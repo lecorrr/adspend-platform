@@ -1,5 +1,6 @@
 """The adapters the settings ask for: the accounts and budgets files, the connectors, the app's
-API, ERPNext, the landing tables, the models to read back, the raw archive and the HTTP clients.
+API, ERPNext, the landing tables, the models to read back for reports and for the assistant's
+tools, the raw archive and the HTTP clients.
 This module is the one place that knows every adapter; the use cases get theirs passed in."""
 
 from collections.abc import Callable
@@ -25,10 +26,12 @@ from adspend.core.ports import (
     LandingSink,
     RawArchive,
     ReportsSource,
+    WarehouseReader,
 )
 from adspend.settings import Settings
 from adspend.storage.duckdb_landing import DuckDBLanding
 from adspend.storage.duckdb_reports import DuckDBReports
+from adspend.storage.duckdb_warehouse import DuckDBWarehouse
 from adspend.storage.raw_archive import LocalRawArchive
 
 type HttpClientFor = Callable[[Settings], httpx.AsyncClient]
@@ -123,6 +126,25 @@ def reports(settings: Settings) -> ReportsSource:
         lambda: bigquery.Client(project=project, location=settings.bigquery.location)
     )
     return BigQueryReports(client, settings.bigquery.analytics_dataset, settings.bigquery.location)
+
+
+def warehouse_reader(settings: Settings) -> WarehouseReader:
+    """The models the assistant's tools read, on the warehouse in the settings."""
+    if settings.warehouse == "duckdb":
+        return DuckDBWarehouse(settings.data_dir / "analytics.duckdb")
+    project = settings.bigquery_project()
+    try:
+        from google.cloud import bigquery
+
+        from adspend.storage.bigquery_warehouse import BigQueryWarehouse
+    except ImportError as e:
+        raise ConfigError("the BigQuery warehouse needs its extra: uv sync --extra gcp") from e
+    client = google_client(
+        lambda: bigquery.Client(project=project, location=settings.bigquery.location)
+    )
+    return BigQueryWarehouse(
+        client, settings.bigquery.analytics_dataset, settings.bigquery.location
+    )
 
 
 def app_api(settings: Settings, http: Http) -> AppApi:

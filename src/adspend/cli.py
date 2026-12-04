@@ -1,5 +1,6 @@
 """The `adspend` command: the fake platforms, ingestion, exchange rates, budgets, account checks,
-the daily run that lands the data and builds the models, and the monthly billing in ERPNext."""
+the daily run that lands the data and builds the models, the monthly billing in ERPNext, and the
+warehouse's MCP server."""
 
 import argparse
 import logging
@@ -13,7 +14,7 @@ from pathlib import Path
 
 import anyio
 
-from adspend import __version__, billing_cli, loading, transform, wiring
+from adspend import __version__, assistant_cli, billing_cli, loading, transform, wiring
 from adspend.connectors.google_oauth import CallbackServer, authorization_request, exchange_code
 from adspend.core.accounts import all_accounts
 from adspend.core.dates import AGENCY_TIMEZONE, DateWindow, local_today, trailing_window
@@ -130,6 +131,7 @@ def _parser() -> argparse.ArgumentParser:
     totals.set_defaults(handler=_totals)
 
     billing_cli.add_commands(commands)
+    assistant_cli.add_commands(commands)
 
     auth = commands.add_parser("auth", help="sign in to Google once and print a refresh token")
     auth.add_argument("platform", choices=["google-ads"])
