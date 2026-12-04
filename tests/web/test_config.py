@@ -9,7 +9,7 @@ from types import ModuleType
 import pytest
 
 from adspend.core.errors import ConfigError
-from adspend.web.config import WebSettings, database_from_url, load_web_settings
+from adspend.web.config import AlertSettings, WebSettings, database_from_url, load_web_settings
 from adspend.web.pacing.templatetags.display import kopecks, label, percent, share, uah
 
 KEY = "k" * 60
@@ -72,6 +72,16 @@ def test_lists_are_comma_separated(monkeypatch: pytest.MonkeyPatch) -> None:
             "the secret key has at least 50 random characters",
         ),
         ("ADSPEND_WEB_API_TOKEN", "too-short", "an API token has at least 32 characters"),
+        (
+            "ADSPEND_WEB_ALERTS_SECRET",
+            "too-short",
+            "ADSPEND_WEB_ALERTS_SECRET: .*the alerts' signing key has at least 32 characters",
+        ),
+        (
+            "ADSPEND_WEB_ALERTS_URL",
+            "http://n8n.example.com/webhook/adspend-alerts",
+            "ADSPEND_WEB_ALERTS_URL: .*n8n's webhook is https://, or plain HTTP to localhost",
+        ),
         (
             "ADSPEND_WEB_PROXIES",
             "5",
@@ -164,6 +174,23 @@ def test_without_a_key_or_a_server_the_assistant_is_not_ready(
     assert (without_key.ready, without_key.gemini) == (False, None)
     assert not without_server.ready
     assert (without_server.daily_questions, without_server.daily_total) == (30, 150)
+
+
+def test_the_signing_key_turns_the_alerts_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ADSPEND_WEB_SECRET_KEY", KEY)
+    monkeypatch.setenv("ADSPEND_WEB_DATABASE_URL", "postgresql://u@h/d")
+
+    off = WebSettings(_env_file=None).alerts()
+    monkeypatch.setenv("ADSPEND_WEB_ALERTS_SECRET", "s" * 32)
+    local = WebSettings(_env_file=None).alerts()
+    monkeypatch.setenv("ADSPEND_WEB_ALERTS_URL", "http://n8n:5678/webhook/adspend-alerts")
+    in_docker = WebSettings(_env_file=None).alerts()
+
+    assert off is None
+    assert local == AlertSettings("http://127.0.0.1:5678/webhook/adspend-alerts", "s" * 32)
+    assert in_docker is not None
+    assert in_docker.url == "http://n8n:5678/webhook/adspend-alerts"
+    assert "s" * 32 not in repr(in_docker)
 
 
 @pytest.fixture

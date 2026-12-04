@@ -1,10 +1,11 @@
-"""Pacing and alerts in the admin, read only: the job writes the one, the evaluation the other."""
+"""Pacing, alerts and their notices in the admin, read only: the job writes the pacing, the
+evaluation the alerts and notices, and the relay how each notice's delivery went."""
 
 from django.contrib import admin
 from django.db.models import Model
 from django.http import HttpRequest
 
-from adspend.web.pacing.models import PacingAlert, PacingSnapshot
+from adspend.web.pacing.models import AlertNotice, PacingAlert, PacingSnapshot
 
 
 class _ReadOnly[M: Model](admin.ModelAdmin[M]):
@@ -33,3 +34,12 @@ class PacingAlertAdmin(_ReadOnly[PacingAlert]):
     list_filter = ["state", "kind", "month"]
     search_fields = ["client__name", "client__slug"]
     list_select_related = ["client"]
+
+
+@admin.register(AlertNotice)
+class AlertNoticeAdmin(_ReadOnly[AlertNotice]):
+    list_display = ["alert", "event", "created_at", "attempts", "sent_at", "gave_up_at"]
+    list_filter = ["event", ("sent_at", admin.EmptyFieldListFilter), "gave_up_at"]
+    search_fields = ["alert__client__name", "alert__client__slug", "last_error"]
+    list_select_related = ["alert__client"]
+    date_hierarchy = "created_at"

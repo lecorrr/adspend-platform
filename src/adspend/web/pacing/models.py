@@ -2,7 +2,8 @@
 
 A snapshot is one client's month so far, as of one day, exactly as dbt computed it. An alert is
 a client off its budget's pace in one month: it opens the first day the status says so, stays
-active while it does, and resolves itself when the status changes or the month ends.
+active while it does, and resolves itself when the status changes or the month ends. Where the
+alerts are sent on, each opening and resolution also leaves a notice for the relay to deliver.
 """
 
 from django.conf import settings
@@ -127,3 +128,57 @@ class PacingAlert(models.Model):
 
     def __str__(self) -> str:
         return f"{self.client} {self.month:%Y-%m} {self.get_kind_display()} ({self.state})"
+
+
+class AlertEvent(models.TextChoices):
+    OPENED = "alert.opened", "opened"
+    RESOLVED = "alert.resolved", "resolved"
+
+
+class AlertNotice(models.Model):
+    """An alert's opening or resolution to tell people about.
+
+    Written in the transaction that changes the alert, so no change is lost and none is told
+    that did not happen; the relay then delivers it to n8n, trying again until n8n takes it.
+    """
+
+    Event = AlertEvent
+
+    alert = models.ForeignKey(PacingAlert, on_delete=models.CASCADE, related_name="notices")
+    event = models.CharField(max_length=16, choices=Event)
+    # What the message says, as the alert was when it changed; the relay signs and sends it.
+    payload = models.JSONField()
+    created_at = models.DateTimeField()
+    attempts = models.PositiveSmallIntegerField(default=0)
+    # When the relay may take it next: now for a new notice, later after a failure, and a little
+    # later while one relay is delivering it, so no other relay takes it as well.
+    next_attempt_at = models.DateTimeField()
+    sent_at = models.DateTimeField(null=True, blank=True)
+    # Set after the last attempt failed; the notice stays here, in the admin, and is not sent.
+    gave_up_at = models.DateTimeField(null=True, blank=True)
+    last_error = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ["-created_at", "-pk"]
+        constraints = [
+            models.UniqueConstraint(fields=["alert", "event"], name="alert_notices_one_per_event"),
+            models.CheckConstraint(
+                condition=Q(event__in=[event.value for event in AlertEvent]),
+                name="alert_notices_event_is_known",
+            ),
+            models.CheckConstraint(
+                condition=Q(sent_at__isnull=True) | Q(gave_up_at__isnull=True),
+                name="alert_notices_sent_or_given_up_not_both",
+            ),
+        ]
+        indexes = [
+            # The relay's question: which notices are waiting, and since when may each go?
+            models.Index(
+                fields=["next_attempt_at"],
+                condition=Q(sent_at__isnull=True, gave_up_at__isnull=True),
+                name="alert_notices_waiting",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.alert}: {self.get_event_display()}"

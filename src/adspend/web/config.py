@@ -2,11 +2,11 @@
 
 Every variable starts with ADSPEND_WEB_. The secrets, the Django key, the database URL and the
 Gemini key, come from Secret Manager on Cloud Run; nothing here has a default that would work in
-production by accident.
+production by accident. The alerts' signing key is set only where n8n runs, on this machine.
 """
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Annotated, Any
 from urllib.parse import parse_qsl, unquote, urlsplit
 
@@ -20,10 +20,13 @@ type CommaSeparated = Annotated[tuple[str, ...], NoDecode]
 _DATABASE_SCHEMES = ("postgres", "postgresql")
 # HTTPS anywhere; plain HTTP to this machine, or to a service on a private network by its name
 # alone, as Docker Compose names its services.
-_MCP_URL = re.compile(
+_SERVICE_URL = re.compile(
     r"(https://[A-Za-z0-9.-]+|http://(localhost|127\.0\.0\.1|[a-z0-9][a-z0-9-]*))(:\d+)?"
     r"(/[A-Za-z0-9._~/-]*)?"
 )
+_SERVICE_URL_RULE = "https://, or plain HTTP to localhost, 127.0.0.1 or a private service name"
+# The webhook of the n8n that `make n8n-up` runs on this machine.
+LOCAL_N8N_WEBHOOK = "http://127.0.0.1:5678/webhook/adspend-alerts"
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,6 +43,14 @@ class AssistantSettings:
     @property
     def ready(self) -> bool:
         return bool(self.mcp_url and self.gemini)
+
+
+@dataclass(frozen=True, slots=True)
+class AlertSettings:
+    """Where the relay sends alert notices, n8n's webhook, and the key that signs them."""
+
+    url: str
+    secret: str = field(repr=False)
 
 
 class WebSettings(BaseSettings):
@@ -81,6 +92,11 @@ class WebSettings(BaseSettings):
     # which keeps the project inside Gemini's requests a day.
     assistant_daily_questions: int = Field(default=30, ge=0, le=1000)
     assistant_daily_total: int = Field(default=150, ge=0, le=100_000)
+    # Alerts as they open and resolve, to n8n's webhook, which posts them to Telegram. The key
+    # that signs each notice (a JWT, HS256) turns them on, and n8n's workflow holds the same key;
+    # without it the alerts stay on the app's pages, as on Cloud Run.
+    alerts_secret: SecretStr = SecretStr("")
+    alerts_url: str = LOCAL_N8N_WEBHOOK
 
     @field_validator("allowed_hosts", "api_callers", mode="before")
     @classmethod
@@ -106,11 +122,22 @@ class WebSettings(BaseSettings):
     @field_validator("assistant_mcp_url")
     @classmethod
     def _mcp_url(cls, value: str) -> str:
-        if value and not _MCP_URL.fullmatch(value):
-            raise ValueError(
-                "the MCP server is https://host/mcp, or plain HTTP to localhost, 127.0.0.1 or a "
-                "private service name"
-            )
+        if value and not _SERVICE_URL.fullmatch(value):
+            raise ValueError(f"the MCP server is {_SERVICE_URL_RULE}")
+        return value
+
+    @field_validator("alerts_url")
+    @classmethod
+    def _alerts_url(cls, value: str) -> str:
+        if not _SERVICE_URL.fullmatch(value):
+            raise ValueError(f"n8n's webhook is {_SERVICE_URL_RULE}")
+        return value
+
+    @field_validator("alerts_secret")
+    @classmethod
+    def _alerts_secret(cls, value: SecretStr) -> SecretStr:
+        if value.get_secret_value() and len(value.get_secret_value()) < 32:
+            raise ValueError("the alerts' signing key has at least 32 characters")
         return value
 
     def assistant(self) -> AssistantSettings:
@@ -124,16 +151,21 @@ class WebSettings(BaseSettings):
             daily_total=self.assistant_daily_total,
         )
 
+    def alerts(self) -> AlertSettings | None:
+        secret = self.alerts_secret.get_secret_value()
+        return AlertSettings(self.alerts_url, secret) if secret else None
+
 
 def load_web_settings() -> WebSettings:
     try:
         return WebSettings()
     except ValidationError as e:
-        problems = "; ".join(
-            f"ADSPEND_WEB_{'__'.join(str(part) for part in item['loc']).upper()}: {item['msg']}"
-            for item in e.errors()
-        )
+        problems = "; ".join(_problem(item["loc"], item["msg"]) for item in e.errors())
         raise ConfigError(f"invalid app settings: {problems}") from e
+
+
+def _problem(location: tuple[int | str, ...], message: str) -> str:
+    return f"ADSPEND_WEB_{'__'.join(str(part) for part in location).upper()}: {message}"
 
 
 def database_from_url(url: str) -> dict[str, Any]:

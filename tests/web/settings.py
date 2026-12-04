@@ -29,6 +29,9 @@ os.environ.update(
         "ADSPEND_WEB_GEMINI_THINKING": "low",
         "ADSPEND_WEB_ASSISTANT_DAILY_QUESTIONS": "30",
         "ADSPEND_WEB_ASSISTANT_DAILY_TOTAL": "150",
+        # Alerts stay on the pages unless a test sends them.
+        "ADSPEND_WEB_ALERTS_SECRET": "",
+        "ADSPEND_WEB_ALERTS_URL": "http://127.0.0.1:5678/webhook/adspend-alerts",
     }
 )
 

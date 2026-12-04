@@ -3,7 +3,8 @@
 - Viewers read everything and ask the assistant.
 - Account managers also set budgets and handle alerts, for the clients they manage.
 - Leads do that for every client and keep the clients and ad accounts in the admin, where they
-  can also read every question put to the assistant; they need staff status to open it.
+  can also read every question put to the assistant and how each alert notice was delivered;
+  they need staff status to open it.
 """
 
 from typing import Any
@@ -33,6 +34,7 @@ _LEAD = (
     "clients.add_adaccount",
     "clients.change_adaccount",
     "assistant.view_exchange",
+    "pacing.view_alertnotice",
 )
 ROLES = {VIEWERS: _VIEW, MANAGERS: _VIEW + _MANAGE, LEADS: _VIEW + _MANAGE + _LEAD}
 # The last app whose permissions the roles use; its post_migrate comes after the others'.

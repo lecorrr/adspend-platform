@@ -2,18 +2,21 @@
 
 Only the newest day moves the alerts. The same day sent again replaces its snapshots and finds
 the alerts already as they should be; an older day sent late is stored and changes nothing else.
-So a repeated or delayed run is harmless.
+So a repeated or delayed run is harmless. Where alerts are sent on, each one that opens or
+resolves leaves a notice in the same transaction, for the relay to deliver.
 """
 
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 
+from django.conf import settings
 from django.db import connection, transaction
 from django.db.models import QuerySet
 
 from adspend.core.pacing import PacingRow, PacingStatus
 from adspend.web.clients.models import Client
+from adspend.web.pacing import notices
 from adspend.web.pacing.models import PacingAlert, PacingSnapshot
 
 ACTIVE = (PacingAlert.State.OPEN, PacingAlert.State.ACKNOWLEDGED)
@@ -64,8 +67,16 @@ def receive_pacing(through_day: date, rows: tuple[PacingRow, ...], now: datetime
     # An inactive client's spend may still show this month; it raises nothing.
     alerting = {slug: row for slug, row in known.items() if clients[slug].is_active}
     opened, resolved = _evaluate(through_day, alerting, clients)
+    if settings.ADSPEND_ALERTS is not None:
+        notices.record(opened, resolved, now)
     return Received(
-        through_day, len(known), unknown, opened, resolved, active_alerts().count(), newest=True
+        through_day,
+        len(known),
+        unknown,
+        len(opened),
+        len(resolved),
+        active_alerts().count(),
+        newest=True,
     )
 
 
@@ -87,10 +98,11 @@ def acknowledge(alert_id: int, user_id: int, note: str, now: datetime) -> Pacing
 
 def _evaluate(
     through_day: date, rows: Mapping[str, PacingRow], clients: Mapping[str, Client]
-) -> tuple[int, int]:
+) -> tuple[list[PacingAlert], list[PacingAlert]]:
+    """The alerts that opened and those that resolved."""
     month = through_day.replace(day=1)
     still_active: set[tuple[int, date, str]] = set()
-    resolved = 0
+    resolved = []
     for alert in active_alerts().select_for_update().select_related("client"):
         row = rows.get(alert.client.slug)
         if row is not None and alert.month == month and row.status.value == alert.kind:
@@ -103,7 +115,7 @@ def _evaluate(
         alert.resolved_on = through_day
         alert.resolution = _resolution(alert, row, month)
         alert.save(update_fields=["state", "resolved_on", "resolution", "updated_at"])
-        resolved += 1
+        resolved.append(alert)
     new = [
         PacingAlert(
             client=clients[slug],
@@ -119,7 +131,7 @@ def _evaluate(
         and (clients[slug].pk, row.month, row.status.value) not in still_active
     ]
     PacingAlert.objects.bulk_create(new)
-    return len(new), resolved
+    return new, resolved
 
 
 def _resolution(alert: PacingAlert, row: PacingRow | None, month: date) -> str:

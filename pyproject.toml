@@ -59,6 +59,8 @@ web = [
     "google-auth>=2.63,<3",
     "gunicorn>=27.0,<28",
     "psycopg[binary]>=3.3.9,<3.4",
+    # Signs the alert notices the app sends to n8n.
+    "pyjwt>=2.15,<3",
     "requests>=2.34,<3",
     "whitenoise>=6.12,<7",
 ]

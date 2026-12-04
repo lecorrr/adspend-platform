@@ -254,3 +254,34 @@ jobs:
       - name: Stop the stack
         if: always()
         run: docker compose --profile app down --volumes
+
+  # The alerts' whole path, the real n8n included: pacing that opens an alert and then resolves
+  # it, the app's notices, the relay, n8n's workflow, and a fake Telegram that reads its HTML as
+  # Telegram does.
+  alerts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      ADSPEND_WEB_SECRET_KEY: ci-only-key-ci-only-key-ci-only-key-ci-only-key-ci-only
+      ADSPEND_WEB_API_TOKEN: ci-only-token-ci-only-token-ci-only
+      ADSPEND_WEB_ALERTS_SECRET: ci-only-alerts-key-ci-only-alerts-key-ci
+      ADSPEND_TELEGRAM_BOT_TOKEN: "1234567890:AAci-only-bot-token-ci-only-bot-token"
+      ADSPEND_TELEGRAM_CHAT_ID: "-1001234567890"
+      ADSPEND_TELEGRAM_BASE_URL: http://fake-telegram:8081
+      COMPOSE_PROFILES: app,alerts,alerts-test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The app, n8n with its workflow, the relay and a fake Telegram, in Docker
+        run: |
+          docker compose up --build --detach --wait web notifier fake-telegram
+          docker compose run --rm migrate adspend-web seed_demo
+      - name: An alert that opens and resolves reaches Telegram through n8n, twice in order
+        run: python3 scripts/check_alerts.py
+      - name: Service logs
+        if: failure()
+        run: docker compose logs --no-color
+      - name: Stop the stack
+        if: always()
+        run: docker compose down --volumes

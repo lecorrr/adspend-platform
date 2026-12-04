@@ -90,6 +90,9 @@ services:
       ADSPEND_WEB_ALLOWED_HOSTS: 127.0.0.1,localhost
       ADSPEND_WEB_HTTPS: "false"
       ADSPEND_WEB_API_TOKEN: ${ADSPEND_WEB_API_TOKEN:-}
+      # With a signing key in .env, alerts go to n8n as they open and resolve.
+      ADSPEND_WEB_ALERTS_SECRET: ${ADSPEND_WEB_ALERTS_SECRET:-}
+      ADSPEND_WEB_ALERTS_URL: http://n8n:5678/webhook/adspend-alerts
       PORT: "8000"
     ports:
       - 127.0.0.1:${WEB_PORT:-8000}:8000
@@ -119,6 +122,99 @@ services:
       postgres:
         condition: service_healthy
     profiles: [app]
+
+  # n8n, which posts the app's alerts to Telegram, on http://127.0.0.1:5678: its editor shows
+  # each run. With the app: docker compose --profile app --profile alerts up --detach --wait
+  n8n:
+    image: &n8n docker.n8n.io/n8nio/n8n:2.50.7
+    environment: &n8n-environment
+      GENERIC_TIMEZONE: Europe/Kyiv
+      TZ: Europe/Kyiv
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_VERSION_NOTIFICATIONS_ENABLED: "false"
+      N8N_PERSONALIZATION_ENABLED: "false"
+      # The editor on this machine is plain HTTP.
+      N8N_SECURE_COOKIE: "false"
+    ports:
+      - 127.0.0.1:${N8N_PORT:-5678}:5678
+    volumes:
+      - n8n-data:/home/node/.n8n
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          fetch('http://127.0.0.1:5678/healthz/readiness')
+          .then((answer) => process.exit(answer.ok ? 0 : 1), () => process.exit(1))
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 20s
+    depends_on:
+      n8n-setup:
+        condition: service_completed_successfully
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging: *logging
+    restart: unless-stopped
+    profiles: [alerts]
+
+  # Stores the signing key and the Telegram bot in n8n and publishes the workflow with the chat
+  # filled in, from .env, before n8n starts; on every start, so a changed value takes effect.
+  n8n-setup:
+    image: *n8n
+    entrypoint: ["node", "/setup/setup.mjs"]
+    environment:
+      <<: *n8n-environment
+      TELEGRAM_BOT_TOKEN: ${ADSPEND_TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${ADSPEND_TELEGRAM_CHAT_ID:-}
+      TELEGRAM_BASE_URL: ${ADSPEND_TELEGRAM_BASE_URL:-https://api.telegram.org}
+      ALERTS_SECRET: ${ADSPEND_WEB_ALERTS_SECRET:-}
+    volumes:
+      - n8n-data:/home/node/.n8n
+      - ./n8n:/setup:ro
+    init: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging: *logging
+    profiles: [alerts]
+
+  # Delivers the app's alert notices to n8n, from the app's image; needs the app profile too.
+  notifier:
+    <<: *hardened
+    image: adspend-web:${APP_VERSION:-local}
+    pull_policy: never
+    command: ["adspend-web", "relay_alerts", "--every", "5"]
+    environment: *web-environment
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      n8n:
+        condition: service_healthy
+    restart: unless-stopped
+    profiles: [alerts]
+
+  # Telegram's Bot API for the alerts' end-to-end check, on http://127.0.0.1:8081; n8n posts
+  # here when ADSPEND_TELEGRAM_BASE_URL=http://fake-telegram:8081.
+  fake-telegram:
+    <<: *hardened
+    image: python:3.13-slim-trixie
+    command: ["python", "/fake/fake_telegram.py", "--host", "0.0.0.0", "--port", "8081"]
+    volumes:
+      - ./scripts/fake_telegram.py:/fake/fake_telegram.py:ro
+    ports:
+      - 127.0.0.1:${FAKE_TELEGRAM_PORT:-8081}:8081
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/messages', timeout=2)
+      interval: 2s
+      timeout: 3s
+      retries: 15
+    profiles: [alerts-test]
 
   # ERPNext v16 as frappe_docker's single-file setup runs it, for billing on this machine and its
   # tests in CI, on http://127.0.0.1:8080. Its site is "frontend"; Administrator's password is
@@ -269,6 +365,7 @@ services:
 volumes:
   adspend-data:
   postgres-data:
+  n8n-data:
   erpnext-sites:
   erpnext-db:
   erpnext-redis-queue:

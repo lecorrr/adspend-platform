@@ -1,5 +1,6 @@
 """Helpers shared by the tests: fixed time, recorded sleeps, accounts and canned HTTP answers."""
 
+import importlib.util
 import json
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
@@ -7,6 +8,7 @@ from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import httpx
@@ -54,6 +56,16 @@ class Clock:
 
     def advance(self, **delta: float) -> None:
         self.now += timedelta(**delta)
+
+
+def load_script(name: str) -> ModuleType:
+    """One of the scripts in scripts/, which are files rather than a package, as a module."""
+    spec = importlib.util.spec_from_file_location(name, ROOT / "scripts" / f"{name}.py")
+    if spec is None or spec.loader is None:
+        raise ImportError(f"no script scripts/{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def load_clients(path: Path = SYNTHETIC_ACCOUNTS) -> tuple[Client, ...]:

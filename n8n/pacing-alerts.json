@@ -1,0 +1,76 @@
+{
+  "id": "adspendAlerts001",
+  "name": "adspend: pacing alerts to Telegram",
+  "nodes": [
+    {
+      "id": "02f7f1a4-6398-4337-a118-32d7dc0c7653",
+      "name": "Signed notice from the app",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [0, 0],
+      "webhookId": "14010bf6-d03e-4793-bd5f-57681785168f",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "adspend-alerts",
+        "authentication": "jwtAuth",
+        "responseMode": "lastNode",
+        "responseData": "firstEntryJson",
+        "options": {}
+      },
+      "credentials": {
+        "jwtAuth": {
+          "id": "adspendAlertsJwt",
+          "name": "adspend: alert signing key"
+        }
+      }
+    },
+    {
+      "id": "591730a3-5965-4ffe-bdb1-306caec46b7f",
+      "name": "Post it to the Telegram chat",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [280, 0],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "__TELEGRAM_CHAT_ID__",
+        "text": "={{ $json.jwtPayload.text }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "adspendTelegram1",
+          "name": "adspend: Telegram bot"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Signed notice from the app": {
+      "main": [
+        [
+          {
+            "node": "Post it to the Telegram chat",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Kyiv"
+  },
+  "active": false,
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": true
+  }
+}
