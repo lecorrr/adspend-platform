@@ -1,10 +1,12 @@
-"""The models dbt builds in BigQuery, read back for the app."""
+"""The models dbt builds in BigQuery, read back for the app and for billing."""
 
 import re
+from datetime import date
 
 from google.api_core import exceptions as google_errors
 from google.cloud import bigquery
 
+from adspend.core.billing import MonthSpend, month_spend_from_warehouse
 from adspend.core.errors import ConfigError, StorageError
 from adspend.core.pacing import PacingRow, pacing_row_from_warehouse
 
@@ -18,6 +20,13 @@ SELECT
 FROM `{table}`
 ORDER BY client_id
 """
+_THROUGH = "SELECT max(through_day) AS through_day FROM `{table}`"
+_MONTH = """
+SELECT client_id, platform, spend_uah
+FROM `{table}`
+WHERE month = @month
+ORDER BY client_id, platform
+"""
 
 
 class BigQueryReports:
@@ -26,6 +35,7 @@ class BigQueryReports:
             raise ConfigError(f"not a BigQuery project and dataset: {client.project}.{dataset}")
         self._client = client
         self._table = f"{client.project}.{dataset}.client_pacing"
+        self._billing = f"{client.project}.{dataset}.client_billing_months"
         self._location = location
 
     def pacing(self) -> tuple[PacingRow, ...]:
@@ -36,6 +46,25 @@ class BigQueryReports:
         except google_errors.GoogleAPIError as e:
             raise StorageError(f"BigQuery: reading {self._table} failed: {e}") from e
         return tuple(pacing_row_from_warehouse(dict(row.items()), self._table) for row in rows)
+
+    def billing_month(self, month: date) -> MonthSpend:
+        month_parameter = bigquery.QueryJobConfig(
+            query_parameters=[bigquery.ScalarQueryParameter("month", "DATE", month)]
+        )
+        try:
+            (latest,) = self._client.query(
+                _THROUGH.format(table=self._billing), location=self._location
+            ).result()
+            rows = self._client.query(
+                _MONTH.format(table=self._billing),
+                job_config=month_parameter,
+                location=self._location,
+            ).result()
+        except google_errors.GoogleAPIError as e:
+            raise StorageError(f"BigQuery: reading {self._billing} failed: {e}") from e
+        return month_spend_from_warehouse(
+            month, latest["through_day"], (dict(row.items()) for row in rows), self._billing
+        )
 
     def close(self) -> None:
         self._client.close()

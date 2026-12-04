@@ -5,6 +5,9 @@ mode the connectors call the real APIs, sandbox or production depending on the a
 credentials for each platform in use must be set. Independently, the landing tables live in a
 local DuckDB file or in BigQuery, and the raw archive on disk or in Cloud Storage.
 
+Billing reads the warehouse's models and writes draft invoices to ERPNext, with the key of a
+user that `adspend erpnext setup` makes with an administrator's key.
+
 ADSPEND_ENV_FILE names a file to read instead of .env; the Cloud Run job mounts its secrets as one.
 """
 
@@ -16,6 +19,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, SecretStr, ValidationError, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from adspend.connectors.erpnext import ErpNextConfig
 from adspend.connectors.google_ads import GoogleAdsConfig
 from adspend.connectors.meta import MetaConfig
 from adspend.connectors.nbu import NbuConfig
@@ -26,12 +30,15 @@ from adspend.core.errors import ConfigError
 _SYNTHETIC_CREDENTIAL = "synthetic"
 _ACCOUNTS_DOC = "docs/setup/accounts.md"
 _GOOGLE_CLOUD_DOC = "docs/setup/google-cloud.md"
+_ERPNEXT_DOC = "docs/setup/erpnext.md"
 # Google's rules for project ids, dataset names and bucket names; they also keep the names safe
 # to write into SQL and object paths.
 _PROJECT = r"^([a-z][a-z0-9-]{4,28}[a-z0-9])?$"
 _DATASET = r"^[A-Za-z0-9_]{1,1024}$"
 _BUCKET = r"^([a-z0-9][a-z0-9._-]{1,220}[a-z0-9])?$"
-_APP_URL = re.compile(r"https://[A-Za-z0-9.-]+(:\d+)?|http://(localhost|127\.0\.0\.1):\d+")
+# Credentials go over HTTPS, or plain HTTP to this machine alone.
+_SERVICE_URL = re.compile(r"https://[A-Za-z0-9.-]+(:\d+)?|http://(localhost|127\.0\.0\.1):\d+")
+_EMAIL = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
 
 
 class GoogleAdsSettings(BaseModel):
@@ -89,13 +96,33 @@ class AppSettings(BaseModel):
     @field_validator("url")
     @classmethod
     def _url(cls, value: str) -> str:
-        value = value.rstrip("/")
-        if value and not _APP_URL.fullmatch(value):
-            raise ValueError(
-                "the app's address is https://host, or http://localhost or http://127.0.0.1 "
-                "with a port, without a path; tokens never go out over plain HTTP"
-            )
-        return value
+        return _service_url(value, "the app's address")
+
+
+class ErpNextSettings(BaseModel):
+    # The site's address, such as https://erp.agency.ua; http://localhost:8080 for the local one.
+    url: str = ""
+    # The company the invoices are for, as ERPNext names it.
+    company: str = ""
+    # The billing user's key and secret, which `adspend erpnext setup` writes to a file.
+    api_key: str = ""
+    api_secret: SecretStr = SecretStr("")
+    # A System Manager's key and secret, for `adspend erpnext setup` alone.
+    admin_api_key: str = ""
+    admin_api_secret: SecretStr = SecretStr("")
+    # The user the billing run signs in as; setup creates it with the billing role alone.
+    billing_user: str = Field(default="adspend-billing@example.com", pattern=_EMAIL)
+
+    @field_validator("url")
+    @classmethod
+    def _url(cls, value: str) -> str:
+        return _service_url(value, "ERPNext's address")
+
+
+class BillingSettings(BaseModel):
+    # Days past a month's end that the warehouse must run through before the month is billed:
+    # the daily run fetches recent days again, as the platforms revise them.
+    settle_days: int = Field(default=3, ge=0, le=28)
 
 
 class Settings(BaseSettings):
@@ -126,6 +153,8 @@ class Settings(BaseSettings):
     bigquery: BigQuerySettings = Field(default_factory=BigQuerySettings)
     gcs: GcsSettings = Field(default_factory=GcsSettings)
     app: AppSettings = Field(default_factory=AppSettings)
+    erpnext: ErpNextSettings = Field(default_factory=ErpNextSettings)
+    billing: BillingSettings = Field(default_factory=BillingSettings)
 
     def google_ads_config(self) -> GoogleAdsConfig:
         google = self.google_ads
@@ -181,6 +210,34 @@ class Settings(BaseSettings):
         )
         return self.bigquery.project
 
+    def erpnext_config(self) -> ErpNextConfig:
+        """The billing user's key, for the billing run."""
+        erpnext = self.erpnext
+        secret = erpnext.api_secret.get_secret_value()
+        _require(
+            "Billing",
+            _ERPNEXT_DOC,
+            ADSPEND_ERPNEXT__URL=erpnext.url,
+            ADSPEND_ERPNEXT__COMPANY=erpnext.company,
+            ADSPEND_ERPNEXT__API_KEY=erpnext.api_key,
+            ADSPEND_ERPNEXT__API_SECRET=secret,
+        )
+        return ErpNextConfig(erpnext.url, erpnext.api_key, secret)
+
+    def erpnext_admin_config(self) -> ErpNextConfig:
+        """An administrator's key, for setting ERPNext up."""
+        erpnext = self.erpnext
+        secret = erpnext.admin_api_secret.get_secret_value()
+        _require(
+            "Setting ERPNext up",
+            _ERPNEXT_DOC,
+            ADSPEND_ERPNEXT__URL=erpnext.url,
+            ADSPEND_ERPNEXT__COMPANY=erpnext.company,
+            ADSPEND_ERPNEXT__ADMIN_API_KEY=erpnext.admin_api_key,
+            ADSPEND_ERPNEXT__ADMIN_API_SECRET=secret,
+        )
+        return ErpNextConfig(erpnext.url, erpnext.admin_api_key, secret)
+
     def gcs_bucket(self) -> str:
         _require(
             "The Cloud Storage archive", _GOOGLE_CLOUD_DOC, ADSPEND_GCS__BUCKET=self.gcs.bucket
@@ -205,6 +262,16 @@ def load_settings() -> Settings:
             for item in e.errors()
         )
         raise ConfigError(f"invalid settings: {problems}") from e
+
+
+def _service_url(value: str, what: str) -> str:
+    value = value.rstrip("/")
+    if value and not _SERVICE_URL.fullmatch(value):
+        raise ValueError(
+            f"{what} is https://host, or http://localhost or http://127.0.0.1 with a port, "
+            "without a path; credentials never go out over plain HTTP"
+        )
+    return value
 
 
 def _require(purpose: str, doc: str, **values: str) -> None:

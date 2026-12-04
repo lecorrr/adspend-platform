@@ -3,6 +3,9 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+# The agency's calendar: what today means for the demo, the daily run, the reports and billing.
+AGENCY_TIMEZONE = "Europe/Kyiv"
+
 
 @dataclass(frozen=True, slots=True)
 class DateWindow:

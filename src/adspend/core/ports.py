@@ -1,9 +1,12 @@
 """What the ingest service needs from the outside world. Adapters implement these."""
 
 from collections.abc import Sequence
+from datetime import date
 from typing import Protocol
 
+from adspend.core.billing import MonthSpend
 from adspend.core.dates import DateWindow
+from adspend.core.invoices import Invoice, InvoiceDraft
 from adspend.core.models import (
     AccountInfo,
     AdAccount,
@@ -66,3 +69,39 @@ class PacingSource(Protocol):
     def pacing(self) -> tuple[PacingRow, ...]: ...
 
     def close(self) -> None: ...
+
+
+class MonthlySpendSource(Protocol):
+    """The month's spend per client and platform, as the last dbt build left it."""
+
+    def billing_month(self, month: date) -> MonthSpend: ...
+
+    def close(self) -> None: ...
+
+
+class ReportsSource(PacingSource, MonthlySpendSource, Protocol):
+    """The models dbt built, read back."""
+
+
+class InvoiceBook(Protocol):
+    """The accounting system's customers and sales invoices, as the billing run uses them."""
+
+    async def user(self) -> str:
+        """Who the run is signed in as."""
+        ...
+
+    async def customer_of(self, client_id: str) -> str | None: ...
+
+    async def unlinked_customers_named(self, name: str) -> tuple[str, ...]:
+        """Customers of that name that are not linked to any client."""
+        ...
+
+    async def create_customer(self, client_id: str, name: str) -> str: ...
+
+    async def invoice(self, key: str) -> Invoice | None: ...
+
+    async def create_invoice(self, draft: InvoiceDraft) -> Invoice: ...
+
+    async def update_invoice(self, invoice: Invoice, draft: InvoiceDraft) -> Invoice:
+        """Saves the draft over the invoice, unless someone saved the invoice since it was read."""
+        ...

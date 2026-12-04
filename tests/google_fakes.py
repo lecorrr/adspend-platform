@@ -38,6 +38,8 @@ class FakeBigQuery:
     applied: set[str] = field(default_factory=set)
     totals: list[Mapping[str, object]] = field(default_factory=list)
     pacing: list[Mapping[str, object]] = field(default_factory=list)
+    # client_billing_months, every month; reads filter it by the month parameter.
+    billing_months: list[Mapping[str, object]] = field(default_factory=list)
     # A failure for the first statement or load whose text contains the key.
     failures: dict[str, Exception] = field(default_factory=dict)
     statements: list[Statement] = field(default_factory=list)
@@ -108,10 +110,22 @@ class FakeBigQuery:
             return FakeJob(self.totals, error)
         if "client_pacing" in sql:
             return FakeJob(self.pacing, error)
+        if "client_billing_months" in sql:
+            return FakeJob(self._billing(sql, params), error)
         return FakeJob(error=error)
 
     def close(self) -> None:
         self.closed = True
+
+    def _billing(self, sql: str, params: dict[str, object]) -> list[Mapping[str, object]]:
+        if "max(through_day)" in sql:
+            days = [row["through_day"] for row in self.billing_months]
+            return [{"through_day": max(days) if days else None}]  # type: ignore[type-var]
+        return [
+            {key: row[key] for key in ("client_id", "platform", "spend_uah")}
+            for row in self.billing_months
+            if row["month"] == params["month"]
+        ]
 
     def merges(self) -> list[Statement]:
         return [s for s in self.statements if s.sql.lstrip().startswith("MERGE")]

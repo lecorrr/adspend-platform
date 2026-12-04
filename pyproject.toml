@@ -104,6 +104,7 @@ max-args = 8
 # The live checks query the throwaway datasets they create by name.
 "tests/live/**" = ["S101", "S105", "S106", "S107", "S311", "PLR0913", "S608"]
 "src/adspend/cli.py" = ["T20"]
+"src/adspend/billing_cli.py" = ["T20"]
 # The synthetic generator draws pseudo-random numbers on purpose; nothing here is security.
 "src/adspend/synthetic/**" = ["S311"]
 "src/adspend/fakeads/**" = ["S311"]
@@ -145,8 +146,12 @@ init_typed = true
 warn_required_dynamic_aliases = true
 
 [tool.pytest.ini_options]
-# The live checks call real sandboxes; `make live` runs them on purpose.
-addopts = ["--import-mode=importlib", "--strict-markers", "--strict-config", "-ra", "-m", "not live"]
+# The live checks call real sandboxes and `make live` runs them on purpose; `make erpnext-test`
+# runs the billing tests against a real ERPNext as well as the fake.
+addopts = [
+    "--import-mode=importlib", "--strict-markers", "--strict-config", "-ra",
+    "-m", "not live and not erpnext",
+]
 testpaths = ["tests"]
 pythonpath = ["."]
 DJANGO_SETTINGS_MODULE = "tests.web.settings"
@@ -156,6 +161,7 @@ asyncio_default_fixture_loop_scope = "function"
 asyncio_default_test_loop_scope = "function"
 markers = [
     "live: calls a real ad platform sandbox (needs the credentials in .env)",
+    "erpnext: runs against a real ERPNext (needs ADSPEND_TEST_ERPNEXT_URL and its key)",
 ]
 filterwarnings = ["error"]
 
@@ -178,10 +184,11 @@ name = "Layers: entry points, services, adapters, core"
 type = "layers"
 layers = [
     "adspend.cli",
+    "adspend.billing_cli",
     "adspend.loading | adspend.transform",
     "adspend.wiring",
     "adspend.settings | adspend.fakeads",
-    "adspend.ingest",
+    "adspend.ingest | adspend.invoicing",
     "adspend.connectors | adspend.storage | adspend.synthetic",
     "adspend.core",
 ]
@@ -202,12 +209,14 @@ name = "The pipeline knows the app only by its API"
 type = "forbidden"
 source_modules = [
     "adspend.cli",
+    "adspend.billing_cli",
     "adspend.loading",
     "adspend.transform",
     "adspend.wiring",
     "adspend.settings",
     "adspend.fakeads",
     "adspend.ingest",
+    "adspend.invoicing",
     "adspend.connectors",
     "adspend.storage",
     "adspend.synthetic",
@@ -221,12 +230,14 @@ type = "forbidden"
 source_modules = ["adspend.web"]
 forbidden_modules = [
     "adspend.cli",
+    "adspend.billing_cli",
     "adspend.loading",
     "adspend.transform",
     "adspend.wiring",
     "adspend.settings",
     "adspend.fakeads",
     "adspend.ingest",
+    "adspend.invoicing",
     "adspend.connectors",
     "adspend.storage",
     "adspend.synthetic",
@@ -242,5 +253,5 @@ layers = ["adspend.web.api | adspend.web.pages", "adspend.web.pacing", "adspend.
 [[tool.importlinter.contracts]]
 name = "Connectors know only the platforms, not the fake server"
 type = "forbidden"
-source_modules = ["adspend.connectors", "adspend.ingest"]
+source_modules = ["adspend.connectors", "adspend.ingest", "adspend.invoicing"]
 forbidden_modules = ["adspend.fakeads", "adspend.synthetic", "fastapi"]

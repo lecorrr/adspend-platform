@@ -206,3 +206,25 @@ def test_tokens_never_go_to_an_address_over_plain_http_or_with_a_path(
 
     with pytest.raises(ConfigError, match="ADSPEND_APP__URL: Value error, the app's address is"):
         load_settings()
+
+
+def test_erpnext_keys_go_over_https_or_to_this_machine(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ADSPEND_ERPNEXT__URL", "http://localhost:8080/")
+    assert load_settings().erpnext.url == "http://localhost:8080"
+
+    monkeypatch.setenv("ADSPEND_ERPNEXT__URL", "http://erp.agency.ua")
+    with pytest.raises(ConfigError, match="ADSPEND_ERPNEXT__URL: Value error, ERPNext's address"):
+        load_settings()
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [("ADSPEND_ERPNEXT__BILLING_USER", "billing"), ("ADSPEND_BILLING__SETTLE_DAYS", "29")],
+)
+def test_the_billing_user_is_an_address_and_settling_takes_four_weeks_at_most(
+    monkeypatch: pytest.MonkeyPatch, name: str, value: str
+) -> None:
+    monkeypatch.setenv(name, value)
+
+    with pytest.raises(ConfigError, match=name):
+        load_settings()

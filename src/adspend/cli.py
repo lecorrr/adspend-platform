@@ -1,5 +1,5 @@
-"""The `adspend` command: the fake platforms, ingestion, exchange rates, budgets, account checks
-and the daily run that lands the data and builds the models."""
+"""The `adspend` command: the fake platforms, ingestion, exchange rates, budgets, account checks,
+the daily run that lands the data and builds the models, and the monthly billing in ERPNext."""
 
 import argparse
 import logging
@@ -13,10 +13,10 @@ from pathlib import Path
 
 import anyio
 
-from adspend import __version__, loading, transform, wiring
+from adspend import __version__, billing_cli, loading, transform, wiring
 from adspend.connectors.google_oauth import CallbackServer, authorization_request, exchange_code
 from adspend.core.accounts import all_accounts
-from adspend.core.dates import DateWindow, local_today, trailing_window
+from adspend.core.dates import AGENCY_TIMEZONE, DateWindow, local_today, trailing_window
 from adspend.core.errors import AdspendError, ConfigError, ConnectorError
 from adspend.core.landing import check_account
 from adspend.core.models import AdAccount, Client, Run
@@ -37,8 +37,6 @@ log = logging.getLogger("adspend")
 _SIGN_IN_TIMEOUT_S = 300
 _FX_DEFAULT_DAYS = 7
 _SEED = 42
-# The agency's calendar day: what "today" means for the demo, the daily run and the reports.
-_AGENCY_TIMEZONE = "Europe/Kyiv"
 # The daily run in synthetic mode lands this many days again each time, so a new warehouse has
 # months of history after its first run.
 _DAILY_SYNTHETIC_DAYS = 120
@@ -128,6 +126,8 @@ def _parser() -> argparse.ArgumentParser:
     )
     totals.set_defaults(handler=_totals)
 
+    billing_cli.add_commands(commands)
+
     auth = commands.add_parser("auth", help="sign in to Google once and print a refresh token")
     auth.add_argument("platform", choices=["google-ads"])
     auth.add_argument("--no-browser", action="store_true", help="print the URL only")
@@ -195,7 +195,7 @@ def _budgets(args: argparse.Namespace, settings: Settings) -> int:
 
 def _demo(args: argparse.Namespace, settings: Settings) -> int:
     run = Run.start()
-    as_of: date = args.as_of or local_today(run.started_at, _AGENCY_TIMEZONE)
+    as_of: date = args.as_of or local_today(run.started_at, AGENCY_TIMEZONE)
     clients = loading.clients(settings)
     budgets = loading.budgets(settings)
     landed = loading.land_synthetic(settings, run, clients, as_of, args.days, args.seed)
@@ -210,7 +210,7 @@ def _daily(args: argparse.Namespace, settings: Settings) -> int:
     land; the exit status is 1 when anything failed, which marks the job's execution as failed.
     """
     run = Run.start()
-    as_of = local_today(run.started_at, _AGENCY_TIMEZONE)
+    as_of = local_today(run.started_at, AGENCY_TIMEZONE)
     # Checked before anything lands: a job without dbt or its project is a broken deployment, and
     # one that cannot read its accounts or budgets is a broken configuration.
     build = transform.build_command(settings, as_of)

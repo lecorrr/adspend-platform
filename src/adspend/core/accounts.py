@@ -1,11 +1,12 @@
-"""The agency's clients and ad accounts, parsed from the TOML file or from the app's JSON of the
-same shape, and checked before anything runs.
+"""The agency's clients, their ad accounts and their contract terms, parsed from the TOML file or
+from the app's JSON of the same shape, and checked before anything runs.
 
 Reading the file or calling the app is the caller's job, so this module stays free of I/O.
 """
 
 import re
 import tomllib
+from decimal import Decimal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import (
@@ -92,12 +93,30 @@ class AccountIn(BaseModel):
         return value
 
 
+class BillingIn(BaseModel):
+    """A client's contract terms, as the accounts file's billing table and the app give them."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    # The agency's fee as a share of the month's ad spend: 12.5 is 12.5 %.
+    fee_percent: Decimal = Field(ge=0, le=100, max_digits=5, decimal_places=2)
+    # The least the fee comes to in a month with spend.
+    minimum_fee_uah: Decimal = Field(default=Decimal(0), ge=0, max_digits=14, decimal_places=2)
+    # True when the agency buys the media and invoices the spend on; false when the client pays
+    # the platforms itself and is invoiced the fee alone.
+    invoices_spend: bool
+    # Days after the month's last day until the invoice is due.
+    payment_days: int = Field(default=10, ge=0, le=120)
+
+
 class ClientIn(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     id: str
     name: str = Field(min_length=1)
     accounts: tuple[AccountIn, ...] = Field(min_length=1)
+    # Without terms the client is not billed.
+    billing: BillingIn | None = None
 
     @field_validator("id")
     @classmethod
@@ -149,9 +168,12 @@ def normalize_account_id(platform: Platform, account_id: str) -> str:
 
 
 def read_accounts_toml(text: str, source: str) -> AccountsDocument:
-    """The file as written, defaults not yet applied; `source` names it in error messages."""
+    """The file as written, defaults not yet applied; `source` names it in error messages.
+
+    Numbers with a fraction are read as exact decimals: a fee of 12.5 % stays 12.5.
+    """
     try:
-        data = tomllib.loads(text)
+        data = tomllib.loads(text, parse_float=Decimal)
     except tomllib.TOMLDecodeError as e:
         raise ConfigError(f"{source}: not valid TOML: {e}") from e
     try:

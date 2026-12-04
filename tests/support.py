@@ -29,6 +29,7 @@ SYNTHETIC_BUDGETS = ROOT / "config" / "budgets.synthetic.csv"
 NOW = datetime(2026, 12, 2, 9, 30, tzinfo=UTC)
 AS_OF = date(2026, 12, 2)
 FAKE_URL = "http://fake.test"
+BILLING_USER = "adspend-billing@example.com"
 
 
 class Sleeps:

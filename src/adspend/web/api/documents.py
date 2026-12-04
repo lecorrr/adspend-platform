@@ -30,7 +30,10 @@ def clients_document() -> dict[str, Any] | None:
     )
     if not entries:
         return None
-    return AccountsDocument(clients=entries).model_dump(mode="json")
+    # The daily job has no use for the contract terms.
+    return AccountsDocument(clients=entries).model_dump(
+        mode="json", exclude={"clients": {"__all__": {"billing"}}}
+    )
 
 
 def budgets_document() -> dict[str, Any]:

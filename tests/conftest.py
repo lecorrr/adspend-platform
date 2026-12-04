@@ -5,11 +5,14 @@ from pathlib import Path
 import httpx
 import pytest
 
+from adspend.connectors.erpnext import ErpNext, ErpNextConfig, ErpNextInvoices
+from adspend.connectors.erpnext_setup import new_key, set_up
 from adspend.connectors.http import Http, RetryPolicy
 from adspend.core.models import Client
 from adspend.fakeads import Failures, create_app
 from adspend.synthetic import SyntheticAds
-from tests.support import AS_OF, Clock, Sleeps, load_clients
+from tests.erpnext_sites import Site, fake_site, real_site
+from tests.support import AS_OF, BILLING_USER, Clock, Sleeps, load_clients
 
 
 @pytest.fixture(autouse=True)
@@ -76,3 +79,43 @@ async def http(
         yield Http(
             client, retry=RetryPolicy(attempts=3), sleep=sleeps, jitter=lambda: 1.0, now=clock
         )
+
+
+@pytest.fixture(params=["fake", pytest.param("erpnext", marks=pytest.mark.erpnext)])
+def site(request: pytest.FixtureRequest) -> Site:
+    """The fake ERPNext, and a real one under `-m erpnext`; tests that need a fault only the
+    fake can stage use fake_site() instead."""
+    if request.param == "fake":
+        return fake_site()
+    real = real_site()
+    if real is None:
+        names = "ADSPEND_TEST_ERPNEXT_URL, _COMPANY, _ADMIN_API_KEY and _ADMIN_API_SECRET"
+        if os.environ.get("CI"):
+            pytest.fail(f"{names} are not set in the pipeline")
+        pytest.skip(f"set {names} to run against a real ERPNext")
+    return real
+
+
+@pytest.fixture
+async def admin(site: Site, sleeps: Sleeps) -> AsyncIterator[ErpNext]:
+    """The site as its administrator."""
+    async with site.client() as client:
+        http = Http(client, retry=RetryPolicy(attempts=3), sleep=sleeps, jitter=lambda: 1.0)
+        yield ErpNext(ErpNextConfig(site.url, *site.admin_key), http)
+
+
+@pytest.fixture
+async def billing_key(site: Site, admin: ErpNext) -> tuple[str, str]:
+    """The site set up for billing, and a fresh key of its billing user."""
+    await set_up(admin, site.company, BILLING_USER)
+    return await new_key(admin, BILLING_USER)
+
+
+@pytest.fixture
+async def book(
+    site: Site, billing_key: tuple[str, str], sleeps: Sleeps
+) -> AsyncIterator[ErpNextInvoices]:
+    """The site as the billing user sees it."""
+    async with site.client() as client:
+        http = Http(client, retry=RetryPolicy(attempts=3), sleep=sleeps, jitter=lambda: 1.0)
+        yield ErpNextInvoices(ErpNext(ErpNextConfig(site.url, *billing_key), http))

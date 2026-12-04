@@ -1,13 +1,15 @@
 """The adapters the settings ask for: the accounts and budgets files, the connectors, the app's
-API, the landing tables, the models to read back, the raw archive and the HTTP clients. This
-module is the one place that knows every adapter; the use cases get theirs passed in."""
+API, ERPNext, the landing tables, the models to read back, the raw archive and the HTTP clients.
+This module is the one place that knows every adapter; the use cases get theirs passed in."""
 
 from collections.abc import Callable
+from pathlib import Path
 
 import httpx
 
 from adspend import __version__
 from adspend.connectors.app import AppApi, google_identity_tokens, static_token
+from adspend.connectors.erpnext import ErpNext, ErpNextInvoices
 from adspend.connectors.google_ads import GoogleAdsSource
 from adspend.connectors.http import Http, RetryPolicy
 from adspend.connectors.meta import MetaSource
@@ -17,7 +19,13 @@ from adspend.core.budgets import parse_budgets_csv
 from adspend.core.errors import ConfigError
 from adspend.core.models import Budget, Client
 from adspend.core.platforms import Platform
-from adspend.core.ports import CampaignSource, LandingSink, PacingSource, RawArchive
+from adspend.core.ports import (
+    CampaignSource,
+    InvoiceBook,
+    LandingSink,
+    RawArchive,
+    ReportsSource,
+)
 from adspend.settings import Settings
 from adspend.storage.duckdb_landing import DuckDBLanding
 from adspend.storage.duckdb_reports import DuckDBReports
@@ -28,20 +36,19 @@ type HttpClientFor = Callable[[Settings], httpx.AsyncClient]
 
 def clients_from_file(settings: Settings) -> tuple[Client, ...]:
     path = settings.accounts_file
-    try:
-        text = path.read_text(encoding="utf-8")
-    except OSError as e:
-        raise ConfigError(f"cannot read the accounts file {path}: {e.strerror}") from e
-    return parse_accounts(text, source=str(path))
+    return parse_accounts(read_text(path, "accounts file"), source=str(path))
 
 
 def budgets_from_file(settings: Settings) -> tuple[Budget, ...]:
     path = settings.budgets_file
+    return parse_budgets_csv(read_text(path, "budgets file"), source=str(path))
+
+
+def read_text(path: Path, what: str) -> str:
     try:
-        text = path.read_text(encoding="utf-8")
+        return path.read_text(encoding="utf-8")
     except OSError as e:
-        raise ConfigError(f"cannot read the budgets file {path}: {e.strerror}") from e
-    return parse_budgets_csv(text, source=str(path))
+        raise ConfigError(f"cannot read the {what} {path}: {e.strerror}") from e
 
 
 def build_sources(
@@ -101,7 +108,7 @@ def google_client[T](create: Callable[[], T]) -> T:
         ) from e
 
 
-def reports(settings: Settings) -> PacingSource:
+def reports(settings: Settings) -> ReportsSource:
     """The models dbt built on the warehouse in the settings, to read back."""
     if settings.warehouse == "duckdb":
         return DuckDBReports(settings.data_dir / "analytics.duckdb")
@@ -126,6 +133,16 @@ def app_api(settings: Settings, http: Http) -> AppApi:
     token = app.token.get_secret_value()
     tokens = static_token(token) if token else google_identity_tokens(http, app.audience or app.url)
     return AppApi(app.url, tokens, http)
+
+
+def invoice_book(settings: Settings, http: Http) -> InvoiceBook:
+    """ERPNext as the billing user."""
+    return ErpNextInvoices(ErpNext(settings.erpnext_config(), http))
+
+
+def erpnext_admin(settings: Settings, http: Http) -> ErpNext:
+    """ERPNext as an administrator, for its setup."""
+    return ErpNext(settings.erpnext_admin_config(), http)
 
 
 def landing_name(settings: Settings) -> str:

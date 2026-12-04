@@ -1,5 +1,13 @@
 # Clients and ad accounts served by the fake platforms (`adspend fake-ads`).
 # The ids only have to look real; the synthetic data is generated from them.
+#
+# A client's [clients.billing] table holds its contract, for `adspend bill`:
+#   fee_percent      the agency's fee as a share of the month's ad spend
+#   minimum_fee_uah  the least the fee comes to in a month with spend (default 0)
+#   invoices_spend   true when the agency buys the media and invoices the spend on;
+#                    false when the client pays the platforms itself
+#   payment_days     days after the month's last day until payment is due (default 10)
+# A client without one is not billed.
 
 [[clients]]
 id = "kvitka"
@@ -18,6 +26,12 @@ account_id = "act_1023456789012341"
 name = "Kvitka | Meta"
 currency = "UAH"
 timezone = "Europe/Kyiv"
+
+[clients.billing]
+fee_percent = 12.5
+minimum_fee_uah = 15000
+invoices_spend = true
+payment_days = 10
 
 [[clients]]
 id = "nordic-gear"
@@ -46,6 +60,13 @@ timezone = "Europe/Warsaw"
 # Optimized for an on-site event without a value.
 conversions = { count = ["conversion"], value = [] }
 
+# Pays the platforms with its own cards; the agency invoices its fee.
+[clients.billing]
+fee_percent = 10
+minimum_fee_uah = 20000
+invoices_spend = false
+payment_days = 14
+
 [[clients]]
 id = "demo-store"
 name = "Demo Store (US)"
@@ -71,3 +92,8 @@ account_id = "7301234567890123453"
 name = "Demo Store | TikTok"
 currency = "USD"
 timezone = "America/New_York"
+
+[clients.billing]
+fee_percent = 8.5
+invoices_spend = true
+payment_days = 30

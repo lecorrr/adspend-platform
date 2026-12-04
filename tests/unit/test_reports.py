@@ -10,6 +10,7 @@ from google.cloud import bigquery
 
 from adspend.core.errors import ConfigError, DataError, StorageError
 from adspend.core.pacing import PacingStatus, pacing_row_from_warehouse
+from adspend.core.platforms import Platform
 from adspend.storage.bigquery_reports import BigQueryReports
 from adspend.storage.duckdb_reports import DuckDBReports
 from tests.google_fakes import FakeBigQuery
@@ -120,3 +121,132 @@ def test_whole_numbers_become_amounts_in_kopecks() -> None:
     row = pacing_row_from_warehouse(_bigquery_row(budget_uah=650000), "client_pacing")
 
     assert str(row.budget_uah) == "650000.00"
+
+
+_DUCKDB_BILLING = """
+CREATE SCHEMA analytics;
+CREATE TABLE analytics.analytics.client_billing_months AS
+SELECT * FROM (VALUES
+    ('kvitka', 'meta', DATE '2026-11-01', 80000.000000::DECIMAL(38, 6), DATE '2026-12-03'),
+    ('kvitka', 'google_ads', DATE '2026-11-01', 123456.78::DECIMAL(38, 2), DATE '2026-12-03'),
+    ('kvitka', 'meta', DATE '2026-12-01', 1500.00::DECIMAL(38, 2), DATE '2026-12-03')
+) AS t(client_id, platform, month, spend_uah, through_day)
+"""
+
+
+def _billing_duckdb(tmp_path: Path, sql: str = _DUCKDB_BILLING) -> DuckDBReports:
+    path = tmp_path / "analytics.duckdb"
+    with duckdb.connect(str(path)) as db:
+        db.execute(sql)
+    return DuckDBReports(path)
+
+
+def test_a_months_spend_is_read_from_the_duckdb_model_in_kopecks(tmp_path: Path) -> None:
+    reports = _billing_duckdb(tmp_path)
+
+    november = reports.billing_month(date(2026, 11, 1))
+    reports.close()
+
+    assert november.through_day == date(2026, 12, 3)
+    assert [(r.client_id, r.platform, str(r.spend_uah)) for r in november.rows] == [
+        ("kvitka", Platform.GOOGLE_ADS, "123456.78"),
+        ("kvitka", Platform.META, "80000.00"),
+    ]
+
+
+def test_a_month_without_spend_still_says_how_far_the_data_reaches(tmp_path: Path) -> None:
+    reports = _billing_duckdb(tmp_path)
+
+    october = reports.billing_month(date(2026, 10, 1))
+
+    assert (october.through_day, october.rows) == (date(2026, 12, 3), ())
+
+
+def test_an_empty_model_reaches_no_day(tmp_path: Path) -> None:
+    empty = """
+    CREATE SCHEMA analytics;
+    CREATE TABLE analytics.analytics.client_billing_months (
+        client_id VARCHAR, platform VARCHAR, month DATE, spend_uah DECIMAL(38, 2), through_day DATE
+    )
+    """
+    reports = _billing_duckdb(tmp_path, empty)
+
+    assert reports.billing_month(date(2026, 11, 1)).through_day is None
+
+
+def test_without_the_billing_model_the_read_fails_as_storage(tmp_path: Path) -> None:
+    path = tmp_path / "analytics.duckdb"
+    duckdb.connect(str(path)).close()
+
+    with pytest.raises(StorageError, match=r"reading client_billing_months from .* failed"):
+        DuckDBReports(path).billing_month(date(2026, 11, 1))
+
+
+def _billing_row(**changes: object) -> dict[str, object]:
+    row: dict[str, object] = {
+        "client_id": "kvitka",
+        "platform": "google_ads",
+        "month": date(2026, 11, 1),
+        "spend_uah": Decimal("123456.78"),
+        "through_day": date(2026, 12, 3),
+    }
+    return {**row, **changes}
+
+
+def test_a_months_spend_is_read_from_bigquery_with_the_month_as_a_parameter() -> None:
+    fake = FakeBigQuery(
+        billing_months=[_billing_row(), _billing_row(month=date(2026, 12, 1), platform="meta")]
+    )
+
+    november = BigQueryReports(
+        cast(bigquery.Client, fake), "adspend_analytics", "US"
+    ).billing_month(date(2026, 11, 1))
+
+    assert november.through_day == date(2026, 12, 3)
+    assert [(r.platform, r.spend_uah) for r in november.rows] == [
+        (Platform.GOOGLE_ADS, Decimal("123456.78"))
+    ]
+    through, month = fake.statements
+    assert "FROM `adspend-demo.adspend_analytics.client_billing_months`" in through.sql
+    assert "WHERE month = @month" in month.sql
+    assert month.params == {"month": date(2026, 11, 1)}
+
+
+def test_a_failed_bigquery_billing_read_is_a_storage_error() -> None:
+    fake = FakeBigQuery(failures={"client_billing_months": google_errors.Forbidden("denied")})
+
+    with pytest.raises(StorageError, match=r"reading .*\.client_billing_months failed: 403"):
+        BigQueryReports(cast(bigquery.Client, fake), "adspend_analytics", "US").billing_month(
+            date(2026, 11, 1)
+        )
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"platform": "bing"}, r"the row for 'kvitka' on 'bing': 'bing' is not a valid Platform"),
+        ({"spend_uah": Decimal("1.005")}, "spend_uah is not in kopecks: 1.005"),
+        ({"spend_uah": 1.5}, "spend_uah is not an exact amount: 1.5"),
+        ({"spend_uah": Decimal(-1)}, "not negative; got -1.00"),
+        ({"client_id": "Kvitka"}, "client ids are lowercase"),
+        ({"through_day": "2026-12-03"}, "through_day is not a date"),
+    ],
+)
+def test_a_billing_row_that_breaks_the_rules_is_a_data_error(
+    changes: dict[str, object], message: str
+) -> None:
+    fake = FakeBigQuery(billing_months=[_billing_row(**changes)])
+
+    with pytest.raises(DataError, match=message):
+        BigQueryReports(cast(bigquery.Client, fake), "adspend_analytics", "US").billing_month(
+            date(2026, 11, 1)
+        )
+
+
+def test_the_same_client_and_platform_twice_in_a_month_is_a_data_error() -> None:
+    fake = FakeBigQuery(billing_months=[_billing_row(), _billing_row()])
+
+    with pytest.raises(DataError, match="November 2026 has a client and platform twice"):
+        BigQueryReports(cast(bigquery.Client, fake), "adspend_analytics", "US").billing_month(
+            date(2026, 11, 1)
+        )

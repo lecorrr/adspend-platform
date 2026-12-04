@@ -1,20 +1,32 @@
-"""The steps of a run, wired from the settings: where the clients and budgets come from, landing
-the accounts' campaign days, the exchange rates, the budgets and synthetic data, and sending the
-day's pacing to the app. Each returns its report; printing it is the caller's job."""
+"""The steps of a run, wired from the settings: where the clients, budgets and contract terms
+come from, landing the accounts' campaign days, the exchange rates, the budgets and synthetic
+data, sending the day's pacing to the app, and billing a month in ERPNext and setting it up for
+that. Each returns its report; printing it is the caller's job."""
 
 import logging
+import os
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import date
+from pathlib import Path
 
 import anyio
 import httpx
 
 from adspend import wiring
+from adspend.connectors import erpnext_setup
 from adspend.connectors.app import AppApi, PacingReceipt
 from adspend.connectors.nbu import NbuRates
 from adspend.core.accounts import all_accounts
+from adspend.core.billing import (
+    BillingTerms,
+    MonthStatements,
+    Statement,
+    check_settled,
+    parse_billing_terms_toml,
+    statements,
+)
 from adspend.core.dates import DateWindow, trailing_window
 from adspend.core.errors import ConfigError, ConnectorError, DataError, StorageError
 from adspend.core.models import AdAccount, Budget, Client, Run
@@ -28,6 +40,7 @@ from adspend.ingest import (
     ingest_budgets,
     ingest_fx,
 )
+from adspend.invoicing import InvoiceResult, invoice_statements
 from adspend.settings import Settings
 from adspend.wiring import HttpClientFor
 
@@ -56,6 +69,13 @@ class Published:
     error: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class ErpNextSetup:
+    steps: tuple[erpnext_setup.Step, ...]
+    # Where the billing user's new key went; None when it kept the one it had.
+    key_file: Path | None
+
+
 def clients(settings: Settings) -> tuple[Client, ...]:
     """The clients and their ad accounts: from the app when ADSPEND_APP__URL is set, otherwise
     from the accounts file."""
@@ -69,6 +89,72 @@ def budgets(settings: Settings) -> tuple[Budget, ...]:
     if not settings.app.url:
         return wiring.budgets_from_file(settings)
     return _from_app(settings, lambda api: api.budgets())
+
+
+def billing_terms(settings: Settings) -> tuple[BillingTerms, ...]:
+    """The clients' contract terms: from the app when ADSPEND_APP__URL is set, otherwise from the
+    billing tables of the accounts file."""
+    if not settings.app.url:
+        return parse_billing_terms_toml(
+            wiring.read_text(settings.accounts_file, "accounts file"), str(settings.accounts_file)
+        )
+    return _from_app(settings, lambda api: api.billing_terms())
+
+
+def month_statements(settings: Settings, month: date) -> MonthStatements:
+    """The month's statements, from the spend the models hold, once the month has settled."""
+    with closing(wiring.reports(settings)) as reports:
+        spend = reports.billing_month(month)
+    check_settled(spend, settings.billing.settle_days)
+    return statements(month, billing_terms(settings), spend.rows)
+
+
+def send_statements(settings: Settings, to_send: Sequence[Statement]) -> tuple[InvoiceResult, ...]:
+    """Each statement as a draft invoice in ERPNext, as the billing user."""
+
+    async def go() -> tuple[InvoiceResult, ...]:
+        async with wiring.http_client(settings) as client:
+            book = wiring.invoice_book(settings, wiring.http(settings, client))
+            return await invoice_statements(book, settings.erpnext.company, to_send)
+
+    return anyio.run(go)
+
+
+def set_up_erpnext(settings: Settings, key_file: Path, new_key: bool) -> ErpNextSetup:
+    """What billing needs in ERPNext, with an administrator's key; and a key for the billing
+    user when it has none or `new_key` asks for one, written to `key_file` for its owner alone."""
+    user = settings.erpnext.billing_user
+
+    async def go() -> ErpNextSetup:
+        async with wiring.http_client(settings) as client:
+            api = wiring.erpnext_admin(settings, wiring.http(settings, client))
+            steps = await erpnext_setup.set_up(api, settings.erpnext.company, user)
+            if not new_key and await erpnext_setup.has_key(api, user):
+                return ErpNextSetup(steps, None)
+            key, secret = await erpnext_setup.new_key(api, user)
+        _write_key_file(key_file, key, secret)
+        return ErpNextSetup(steps, key_file)
+
+    return anyio.run(go)
+
+
+def _write_key_file(path: Path, key: str, secret: str) -> None:
+    """The two lines for .env, in a file only its owner can read, never on screen: output gets
+    pasted into tickets and chats."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        written = path.with_name(f"{path.name}.new")
+        handle = os.open(written, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(handle, "w", encoding="utf-8") as file:
+            # O_CREAT's mode applies to a new file only.
+            os.fchmod(file.fileno(), 0o600)
+            file.write(f"ADSPEND_ERPNEXT__API_KEY={key}\nADSPEND_ERPNEXT__API_SECRET={secret}\n")
+        written.replace(path)
+    except OSError as e:
+        raise ConfigError(
+            f"cannot write the billing user's key to {path}: {e.strerror}; run "
+            "`adspend erpnext setup --new-key` with a --key-file that can be written"
+        ) from e
 
 
 def publish_pacing(settings: Settings, through_day: date) -> Published:

@@ -1,5 +1,6 @@
 """The adspend app's API, as the daily job uses it: the clients with their ad accounts and the
-budgets before a run, and the day's pacing after it.
+budgets before a run, and the day's pacing after it; and the clients' contract terms, which the
+billing run reads.
 
 Every call carries a bearer token. On Google Cloud it is an identity token for the job's own
 service account, from the metadata server, which the app verifies; against a local app it is the
@@ -21,6 +22,7 @@ from adspend.connectors.http import (
     send_request,
 )
 from adspend.core.accounts import parse_accounts_document
+from adspend.core.billing import BillingTerms, parse_billing_terms_document
 from adspend.core.budgets import parse_budgets_document
 from adspend.core.errors import AuthError, ConnectorError, ResponseShapeError
 from adspend.core.models import Budget, Client, JsonValue
@@ -76,6 +78,11 @@ class AppApi:
     async def budgets(self) -> tuple[Budget, ...]:
         body = await self._call("GET", "/api/v1/budgets")
         return parse_budgets_document(body, f"{SOURCE} (budgets)")
+
+    async def billing_terms(self) -> tuple[BillingTerms, ...]:
+        """Every client's contract terms, inactive clients' included."""
+        body = await self._call("GET", "/api/v1/billing-terms")
+        return parse_billing_terms_document(body, f"{SOURCE} (billing terms)")
 
     async def publish_pacing(self, through_day: date, rows: tuple[PacingRow, ...]) -> PacingReceipt:
         """Replaces the app's pacing for that day; sending the same day again changes nothing."""
