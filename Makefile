@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 .PHONY: help install format check test live fake-ads ingest fx accounts totals demo transform up down \
-	db web web-up
+	db web web-up erpnext-up erpnext-down erpnext-setup erpnext-test bill
 
 # A global PYTHONPATH, such as the one a sourced ROS 2 setup sets, would put its
 # packages and pytest plugins ahead of the virtual environment's.
@@ -13,6 +13,9 @@ DBT := uv run $(ENV_FILE) dbt
 RUN := uv run $(ENV_FILE)
 DBT_PROJECT := --project-dir transform --profiles-dir transform
 AS_OF_VAR := $(if $(AS_OF),--vars '{as_of: "$(AS_OF)"}')
+# The local ERPNext, and the folder its two key files go to: ADSPEND_DATA_DIR's default.
+ERPNEXT_URL := http://localhost:$(or $(ERPNEXT_PORT),8080)
+KEYS_DIR ?= data
 
 help:
 	@echo "install    install dependencies from uv.lock, the fake platforms included"
@@ -31,6 +34,11 @@ help:
 	@echo "db         Postgres 18 in Docker on 127.0.0.1:5432, for the app and its tests"
 	@echo "web        the app on http://127.0.0.1:8000 with the demo clients (needs make db)"
 	@echo "web-up     the app in its own image, with Postgres and the migration, in Docker"
+	@echo "erpnext-up ERPNext v16 in Docker on 127.0.0.1:8080, set up with an administrator's key"
+	@echo "erpnext-setup  the fields, items, role and user billing needs, and the user's key"
+	@echo "bill       last month's invoices as drafts in ERPNext (MONTH=YYYY-MM optional)"
+	@echo "erpnext-test   the billing tests against the local ERPNext as well as the fake"
+	@echo "erpnext-down   stop ERPNext; its data stays in its volumes"
 
 install:
 	uv sync --locked
@@ -99,3 +107,24 @@ web:
 
 web-up:
 	docker compose --profile app up --build --detach --wait web
+
+erpnext-up:
+	docker compose --profile erpnext up --detach --wait erpnext
+	uv run python scripts/erpnext_dev_site.py --url $(ERPNEXT_URL) --key-file $(KEYS_DIR)/erpnext-admin.env
+
+erpnext-down:
+	docker compose --profile erpnext down
+
+erpnext-setup:
+	$(RUN) --env-file $(KEYS_DIR)/erpnext-admin.env adspend erpnext setup
+
+bill:
+	$(RUN) --env-file $(KEYS_DIR)/erpnext-billing.env adspend bill $(if $(MONTH),--month $(MONTH))
+
+# The tests make their own billing user's key, so they run after any billing of the same site.
+erpnext-test:
+	set -a && . $(KEYS_DIR)/erpnext-admin.env && set +a \
+		&& ADSPEND_TEST_ERPNEXT_URL=$(ERPNEXT_URL) ADSPEND_TEST_ERPNEXT_COMPANY="Adspend Agency" \
+		ADSPEND_TEST_ERPNEXT_ADMIN_API_KEY="$$ADSPEND_ERPNEXT__ADMIN_API_KEY" \
+		ADSPEND_TEST_ERPNEXT_ADMIN_API_SECRET="$$ADSPEND_ERPNEXT__ADMIN_API_SECRET" \
+		uv run pytest -m erpnext -v

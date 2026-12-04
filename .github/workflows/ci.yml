@@ -117,6 +117,48 @@ jobs:
             --profiles-dir "$RUNNER_TEMP" --no-populate-cache --select "resource_type:model" \
             --vars '{as_of: "2026-11-20"}'
 
+  billing:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      ADSPEND_ERPNEXT__URL: http://localhost:8080
+      ADSPEND_ERPNEXT__COMPANY: Adspend Agency
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.10"
+          enable-cache: true
+      - run: uv sync --locked
+        timeout-minutes: 5
+      # A new site with ERPNext installed takes a few minutes to create.
+      - name: ERPNext v16 in Docker, its setup wizard, 2026 and an administrator's key
+        run: |
+          docker compose --profile erpnext up --detach --wait erpnext
+          uv run python scripts/erpnext_dev_site.py --year 2026
+      - name: Synthetic spend through 3 December 2026, so November has settled
+        run: |
+          uv run adspend demo --as-of 2026-12-04 --days 70
+          make transform AS_OF=2026-12-04
+      - name: Set ERPNext up for billing, then bill November 2026 twice
+        run: |
+          make erpnext-setup
+          make bill MONTH=2026-11 | tee "$RUNNER_TEMP/bill.txt"
+          grep -q "^November 2026: 3 statements, 3 created; 0 clients skipped" "$RUNNER_TEMP/bill.txt"
+          make bill MONTH=2026-11 | tee "$RUNNER_TEMP/again.txt"
+          grep -q "^November 2026: 3 statements, 3 unchanged; 0 clients skipped" \
+            "$RUNNER_TEMP/again.txt"
+      - name: The billing tests against it as well as the fake
+        run: make erpnext-test
+      - name: ERPNext's logs
+        if: failure()
+        run: docker compose --profile erpnext logs --no-color --tail 300
+      - name: Stop ERPNext
+        if: always()
+        run: docker compose --profile erpnext down --volumes
+
   audit:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

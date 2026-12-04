@@ -105,6 +105,7 @@ max-args = 8
 "tests/live/**" = ["S101", "S105", "S106", "S107", "S311", "PLR0913", "S608"]
 "src/adspend/cli.py" = ["T20"]
 "src/adspend/billing_cli.py" = ["T20"]
+"scripts/**" = ["T20"]
 # The synthetic generator draws pseudo-random numbers on purpose; nothing here is security.
 "src/adspend/synthetic/**" = ["S311"]
 "src/adspend/fakeads/**" = ["S311"]
@@ -118,7 +119,7 @@ max-args = 8
 strict = true
 python_version = "3.13"
 plugins = ["pydantic.mypy", "mypy_django_plugin.main"]
-files = ["src", "tests"]
+files = ["src", "tests", "scripts"]
 mypy_path = "src"
 explicit_package_bases = true
 # Unannotated upstream: the Google exceptions' constructors, BigQuery's Client.close, the
