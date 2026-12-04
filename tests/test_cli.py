@@ -106,7 +106,10 @@ def test_budgets_replace_the_ones_that_landed_before(
     code, out, _ = run("budgets")
 
     assert code == 0
-    assert out.strip() == "ok   budgets: 33 months for 3 clients"
+    assert out.splitlines() == [
+        "ok   clients: 3 named",
+        "ok   budgets: 33 months for 3 clients",
+    ]
     fewer = tmp_path / "budgets.csv"
     fewer.write_text("client_id,month,budget_uah\nkvitka,2026-12-01,1.50\n", encoding="utf-8")
     monkeypatch.setenv("ADSPEND_BUDGETS_FILE", str(fewer))
@@ -115,6 +118,30 @@ def test_budgets_replace_the_ones_that_landed_before(
     assert _landed(tmp_path, "SELECT client_id, month, budget_micros FROM landing_budget") == [
         ("kvitka", date(2026, 12, 1), 1_500_000)
     ]
+
+
+def test_the_clients_names_land_beside_the_budgets(
+    run: Main, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert run("budgets")[0] == 0
+    assert _landed(tmp_path, "SELECT client_id, client_name FROM landing_client ORDER BY 1") == [
+        ("demo-store", "Demo Store (US)"),
+        ("kvitka", "Kvitka Flowers"),
+        ("nordic-gear", "Nordic Gear"),
+    ]
+    renamed = tmp_path / "accounts.toml"
+    renamed.write_text(
+        SYNTHETIC_ACCOUNTS.read_text(encoding="utf-8").replace(
+            'name = "Kvitka Flowers"', 'name = "Квітка"'
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("ADSPEND_ACCOUNTS_FILE", str(renamed))
+
+    assert run("budgets")[0] == 0
+    assert _landed(
+        tmp_path, "SELECT client_name FROM landing_client WHERE client_id = 'kvitka'"
+    ) == [("Квітка",)]
 
 
 def test_a_failed_account_makes_the_run_fail(run: Main, tmp_path: Path) -> None:
@@ -334,6 +361,7 @@ def test_the_demo_lands_the_same_numbers_on_every_machine(run: Main) -> None:
     assert code == 0
     assert "8 of 8 accounts loaded" in out
     assert "exchange rates 2026-09-04..2026-12-02: 270 rows" in out
+    assert "ok   clients: 3 named" in out
     assert "ok   budgets: 33 months for 3 clients" in out
     totals = {line.split()[0]: line.split()[-1] for line in run("totals")[1].splitlines()}
     assert len(totals) == 8
@@ -424,8 +452,10 @@ def test_daily_lands_synthetic_data_then_builds_the_models_as_of_that_day(
     assert call["args"] == _build_as_of("2026-12-02")
     assert call["settings"]["ADSPEND_WAREHOUSE"] == "duckdb"
     assert call["settings"]["ADSPEND_DATA_DIR"] == str(tmp_path / "data")
+    assert "ok   clients: 3 named" in out
     assert "ok   budgets: 33 months for 3 clients" in out
     assert _landed(tmp_path, "SELECT count(*) FROM landing_budget") == [(33,)]
+    assert _landed(tmp_path, "SELECT count(*) FROM landing_client") == [(3,)]
     assert out.rstrip().endswith("as of 2026-12-02: landing ok, models ok")
 
 
@@ -502,10 +532,15 @@ def test_daily_points_dbt_at_the_warehouse_named_in_the_settings_file(
     code, _, _ = run("daily")
 
     assert code == 0
-    # One per account, one for the rates and one for the budgets.
+    # One per account, one for the rates, one for the clients and one for the budgets.
     targets = [merge.sql.split("`")[1].rsplit(".", 1)[1] for merge in warehouse.merges()]
-    assert sorted(set(targets)) == ["landing_budget", "landing_campaign_day", "landing_fx_rate"]
-    assert len(targets) == 10
+    assert sorted(set(targets)) == [
+        "landing_budget",
+        "landing_campaign_day",
+        "landing_client",
+        "landing_fx_rate",
+    ]
+    assert len(targets) == 11
     [call] = _dbt_calls(dbt)
     assert {
         name: call["settings"][name] for name in DBT_SETTINGS if name != "ADSPEND_DATA_DIR"
@@ -759,8 +794,8 @@ def test_budgets_from_the_app_replace_the_landed_ones(
     code, out, _ = run("budgets")
 
     assert code == 0
-    assert out.strip() == "ok   budgets: 1 months for 1 clients"
-    assert [r.url.path for r in app.requests] == ["/api/v1/budgets"]
+    assert out.splitlines() == ["ok   clients: 1 named", "ok   budgets: 1 months for 1 clients"]
+    assert [r.url.path for r in app.requests] == ["/api/v1/clients", "/api/v1/budgets"]
 
 
 @pytest.mark.usefixtures("on_2_december")

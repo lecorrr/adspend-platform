@@ -12,6 +12,7 @@ from adspend.core.models import (
     AdAccount,
     Budget,
     CampaignDay,
+    Client,
     Fetch,
     FxRate,
     LandedTotal,
@@ -56,6 +57,10 @@ class LandingSink(Protocol):
 
     def replace_budgets(self, run: Run, budgets: Sequence[Budget]) -> int:
         """Replaces every budget with these, in one transaction."""
+        ...
+
+    def replace_clients(self, run: Run, clients: Sequence[Client]) -> int:
+        """Replaces every client's id and name with these, in one transaction."""
         ...
 
     def totals(self) -> list[LandedTotal]: ...

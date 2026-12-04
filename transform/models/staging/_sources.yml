@@ -52,3 +52,12 @@ sources:
           - unique_combination:
               arguments:
                 columns: ["client_id", "month"]
+      - name: landing_client
+        description: >
+          Each client's id and name, replaced as a whole on every run from the accounts file or
+          the app.
+        columns:
+          - name: client_id
+            data_tests: [not_null, unique]
+          - name: client_name
+            data_tests: [not_null]

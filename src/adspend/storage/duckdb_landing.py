@@ -16,7 +16,7 @@ from typing import Self
 import duckdb
 
 from adspend.core.dates import DateWindow
-from adspend.core.models import AdAccount, Budget, CampaignDay, FxRate, LandedTotal, Run
+from adspend.core.models import AdAccount, Budget, CampaignDay, Client, FxRate, LandedTotal, Run
 
 _MIGRATIONS = (
     (
@@ -63,6 +63,17 @@ _MIGRATIONS = (
         );
         """,
     ),
+    (
+        "0003_clients",
+        """
+        CREATE TABLE landing_client (
+            client_id VARCHAR NOT NULL PRIMARY KEY,
+            client_name VARCHAR NOT NULL,
+            run_id VARCHAR NOT NULL,
+            loaded_at TIMESTAMPTZ NOT NULL
+        );
+        """,
+    ),
 )
 _INSERT_DAY = """
     INSERT INTO landing_campaign_day (
@@ -79,6 +90,9 @@ _INSERT_FX = """
 _INSERT_BUDGET = """
     INSERT INTO landing_budget (client_id, month, budget_micros, run_id, loaded_at)
     VALUES (?, ?, ?, ?, ?)
+"""
+_INSERT_CLIENT = """
+    INSERT INTO landing_client (client_id, client_name, run_id, loaded_at) VALUES (?, ?, ?, ?)
 """
 
 
@@ -156,6 +170,15 @@ class DuckDBLanding:
             self._db.execute("DELETE FROM landing_budget")
             if values:
                 self._db.executemany(_INSERT_BUDGET, values)
+        return len(values)
+
+    def replace_clients(self, run: Run, clients: Sequence[Client]) -> int:
+        loaded_at = datetime.now(tz=UTC)
+        values = [(client.id, client.name, run.id, loaded_at) for client in clients]
+        with self._lock, self._transaction():
+            self._db.execute("DELETE FROM landing_client")
+            if values:
+                self._db.executemany(_INSERT_CLIENT, values)
         return len(values)
 
     def totals(self) -> list[LandedTotal]:

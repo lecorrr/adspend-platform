@@ -33,11 +33,13 @@ from adspend.core.models import AdAccount, Budget, Client, Run
 from adspend.core.ports import LandingSink, RawArchive
 from adspend.ingest import (
     BudgetsResult,
+    ClientsResult,
     FxResult,
     IngestReport,
     WindowFor,
     ingest_accounts,
     ingest_budgets,
+    ingest_clients,
     ingest_fx,
 )
 from adspend.invoicing import InvoiceResult, invoice_statements
@@ -234,6 +236,12 @@ def load_fx(
 def land_budgets(settings: Settings, run: Run, budgets: Sequence[Budget]) -> BudgetsResult:
     with closing(wiring.landing(settings)) as sink:
         return ingest_budgets(run, budgets, sink)
+
+
+def land_clients(settings: Settings, run: Run, clients: Sequence[Client]) -> ClientsResult:
+    """The clients' names, so the models and the assistant can call a client by its name."""
+    with closing(wiring.landing(settings)) as sink:
+        return ingest_clients(run, clients, sink)
 
 
 def land_synthetic(

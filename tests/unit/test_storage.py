@@ -9,7 +9,7 @@ import duckdb
 import pytest
 
 from adspend.core.dates import DateWindow, trailing_window
-from adspend.core.models import Budget, FxRate, JsonValue, RawPage, Run
+from adspend.core.models import Budget, Client, FxRate, JsonValue, RawPage, Run
 from adspend.core.platforms import Platform
 from adspend.storage.duckdb_landing import DuckDBLanding
 from adspend.storage.raw_archive import LocalRawArchive
@@ -126,7 +126,32 @@ def test_the_schema_is_migrated_once(tmp_path: Path) -> None:
         assert db.execute("SELECT version FROM schema_migrations ORDER BY version").fetchall() == [
             ("0001_landing_tables",),
             ("0002_budgets",),
+            ("0003_clients",),
         ]
+
+
+def test_the_clients_names_are_replaced_as_a_whole(landing: DuckDBLanding, tmp_path: Path) -> None:
+    with landing:
+        assert (
+            landing.replace_clients(RUN, [Client("a", "Alpha", ()), Client("b", "Beta", ())]) == 2
+        )
+        assert landing.replace_clients(RUN, [Client("b", "Бета", ())]) == 1
+
+    with duckdb.connect(str(tmp_path / "db" / "landing.duckdb"), read_only=True) as db:
+        stored = db.execute("SELECT client_id, client_name, run_id FROM landing_client").fetchall()
+    assert stored == [("b", "Бета", RUN.id)]
+
+
+def test_a_failed_clients_replace_leaves_the_previous_names(
+    landing: DuckDBLanding, tmp_path: Path
+) -> None:
+    with landing:
+        landing.replace_clients(RUN, [Client("a", "Alpha", ())])
+        with pytest.raises(duckdb.ConstraintException):
+            landing.replace_clients(RUN, [Client("b", "Beta", ()), Client("b", "Beta", ())])
+
+    with duckdb.connect(str(tmp_path / "db" / "landing.duckdb"), read_only=True) as db:
+        assert db.execute("SELECT client_id FROM landing_client").fetchall() == [("a",)]
 
 
 def test_budgets_are_replaced_as_a_whole(landing: DuckDBLanding, tmp_path: Path) -> None:

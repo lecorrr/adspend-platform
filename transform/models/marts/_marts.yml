@@ -23,8 +23,22 @@ models:
           arguments:
             columns: ["platform", "account_id", "campaign_id", "day"]
 
+  - name: dim_clients
+    description: >
+      Every client in the warehouse with its name, whether the app or the accounts file lists it
+      now, and the first and last day with campaign data.
+    columns:
+      - name: client_id
+        data_tests: [not_null, unique]
+      - name: client_name
+        data_tests: [not_null]
+      - name: is_listed
+        data_tests: [not_null]
+
   - name: client_platform_months
-    description: Each client's month on each platform, with the reporting metrics in UAH.
+    description: >
+      Each client's month on each platform, with the reporting metrics in UAH, over the complete
+      days before `as_of`.
     columns:
       - name: spend_uah
         data_tests: [not_null, non_negative]
@@ -34,7 +48,9 @@ models:
             columns: ["client_id", "platform", "month"]
 
   - name: client_months
-    description: Each client's month across platforms, with the reporting metrics in UAH.
+    description: >
+      Each client's month across platforms, with the reporting metrics in UAH, over the complete
+      days before `as_of`.
     columns:
       - name: month
         data_tests: [month_start]
@@ -61,6 +77,14 @@ models:
           arguments:
             columns: ["client_id", "platform", "month"]
 
+  - name: warehouse_as_of
+    description: >
+      One row: the day the build is as of, and the last complete day before it, through which the
+      monthly reports and the pacing run.
+    columns:
+      - name: through_day
+        data_tests: [not_null]
+
   - name: client_pacing
     description: >
       Each client's spend this month against its budget, through the last complete day
@@ -80,15 +104,36 @@ unit_tests:
   - name: metrics_are_ratios_of_sums
     description: Ratios over a month divide the month's sums; an average of daily ratios would differ.
     model: client_months
+    overrides:
+      vars:
+        as_of: "2026-12-04"
     given:
       - input: ref('fct_campaign_days')
         rows:
-          - {client_id: acme, platform: meta, campaign_id: "1", month: 2026-11-01, impressions: 100, clicks: 10, conversions: 1.5, spend_uah: 10.004, conversion_value_uah: 100}
-          - {client_id: acme, platform: google_ads, campaign_id: "2", month: 2026-11-01, impressions: 900, clicks: 10, conversions: 0.5, spend_uah: 30.004, conversion_value_uah: 20}
+          - {client_id: acme, platform: meta, campaign_id: "1", day: 2026-11-03, month: 2026-11-01, impressions: 100, clicks: 10, conversions: 1.5, spend_uah: 10.004, conversion_value_uah: 100}
+          - {client_id: acme, platform: google_ads, campaign_id: "2", day: 2026-11-30, month: 2026-11-01, impressions: 900, clicks: 10, conversions: 0.5, spend_uah: 30.004, conversion_value_uah: 20}
     expect:
       rows:
         # 40.008 rounds to 40.01; rounding each day first would give 40.00.
         - {client_id: acme, month: 2026-11-01, platforms: 2, campaigns: 2, impressions: 1000, clicks: 20, conversions: 2.0, spend_uah: 40.01, conversion_value_uah: 120, ctr: 0.02, cpc_uah: 2.00, cost_per_conversion_uah: 20.00, roas: 3.00}
+
+  - name: monthly_reports_leave_out_the_day_still_under_way
+    description: >
+      As of 4 December, December runs through the 3rd; the 4th's spend so far is left out until
+      the next build, when the day is complete.
+    model: client_platform_months
+    overrides:
+      vars:
+        as_of: "2026-12-04"
+    given:
+      - input: ref('fct_campaign_days')
+        rows:
+          - {client_id: acme, platform: meta, campaign_id: "1", day: 2026-12-01, month: 2026-12-01, impressions: 100, clicks: 10, conversions: 1, spend_uah: 100, conversion_value_uah: 300}
+          - {client_id: acme, platform: meta, campaign_id: "1", day: 2026-12-03, month: 2026-12-01, impressions: 100, clicks: 10, conversions: 1, spend_uah: 100, conversion_value_uah: 300}
+          - {client_id: acme, platform: meta, campaign_id: "1", day: 2026-12-04, month: 2026-12-01, impressions: 50, clicks: 5, conversions: 0, spend_uah: 40, conversion_value_uah: 0}
+    expect:
+      rows:
+        - {client_id: acme, platform: meta, month: 2026-12-01, campaigns: 1, impressions: 200, clicks: 20, conversions: 2, spend_uah: 200, conversion_value_uah: 600, ctr: 0.1, cpc_uah: 10, cost_per_conversion_uah: 100, roas: 3}
 
   - name: pacing_compares_complete_days_with_the_budgets_share
     description: >
@@ -135,6 +180,36 @@ unit_tests:
     expect:
       rows:
         - {client_id: steady, month: 2026-11-01, through_day: 2026-11-30, days_elapsed: 30, days_in_month: 30, pacing: 1.033, projected_spend_uah: 31000, status: on_track}
+
+  - name: clients_known_only_from_the_data_are_named_by_their_id
+    description: >
+      A client removed from the app keeps its history in the reports, and a budget for a client
+      nobody lists yet still shows; both go by their id until a name arrives.
+    model: dim_clients
+    overrides:
+      vars:
+        as_of: "2026-12-04"
+    given:
+      - input: ref('stg_clients')
+        rows:
+          - {client_id: kvitka, client_name: Kvitka Flowers}
+          - {client_id: newcomer, client_name: Newcomer Ltd}
+      - input: ref('fct_campaign_days')
+        rows:
+          - {client_id: kvitka, day: 2026-11-01}
+          - {client_id: kvitka, day: 2026-11-30}
+          - {client_id: kvitka, day: 2026-12-04}
+          - {client_id: departed, day: 2026-10-15}
+      - input: ref('stg_budgets')
+        rows:
+          - {client_id: kvitka, month: 2026-12-01}
+          - {client_id: planned, month: 2026-12-01}
+    expect:
+      rows:
+        - {client_id: kvitka, client_name: Kvitka Flowers, is_listed: true, first_day: 2026-11-01, last_day: 2026-11-30}
+        - {client_id: newcomer, client_name: Newcomer Ltd, is_listed: true, first_day: null, last_day: null}
+        - {client_id: departed, client_name: departed, is_listed: false, first_day: 2026-10-15, last_day: 2026-10-15}
+        - {client_id: planned, client_name: planned, is_listed: false, first_day: null, last_day: null}
 
   - name: billing_months_run_through_the_day_before_as_of
     description: >

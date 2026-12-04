@@ -12,7 +12,7 @@ from google.cloud import bigquery
 
 from adspend.core.dates import trailing_window
 from adspend.core.errors import ConfigError, StorageError
-from adspend.core.models import Budget, FxRate, LandedTotal, RawPage, Run
+from adspend.core.models import Budget, Client, FxRate, LandedTotal, RawPage, Run
 from adspend.storage.bigquery_landing import BigQueryLanding
 from adspend.storage.gcs_archive import GcsRawArchive
 from adspend.storage.raw_archive import LocalRawArchive
@@ -38,18 +38,20 @@ def test_a_new_dataset_is_created_and_migrated_once() -> None:
     assert any("landing_campaign_day" in sql and "PARTITION BY day" in sql for sql in ddl)
     assert any("landing_fx_rate" in sql for sql in ddl)
     assert any("landing_budget" in sql for sql in ddl)
+    assert any("landing_client" in sql for sql in ddl)
     assert [s.params for s in fake.statements if "INSERT INTO" in s.sql] == [
         {"version": "0001_landing_tables"},
         {"version": "0002_budgets"},
+        {"version": "0003_clients"},
     ]
 
-    again = FakeBigQuery(applied={"0001_landing_tables", "0002_budgets"})
+    again = FakeBigQuery(applied={"0001_landing_tables", "0002_budgets", "0003_clients"})
     _landing(again)
     assert not any("adspend_landing.landing_" in s.sql for s in again.statements)
 
 
 def test_a_warehouse_from_the_last_release_gets_only_the_new_migration() -> None:
-    fake = FakeBigQuery(applied={"0001_landing_tables"})
+    fake = FakeBigQuery(applied={"0001_landing_tables", "0002_budgets"})
 
     _landing(fake)
 
@@ -57,8 +59,36 @@ def test_a_warehouse_from_the_last_release_gets_only_the_new_migration() -> None
     created = [sql.split("`")[1] for sql in ddl]
     assert created == [
         "adspend-demo.adspend_landing.schema_migrations",
-        "adspend-demo.adspend_landing.landing_budget",
+        "adspend-demo.adspend_landing.landing_client",
     ]
+
+
+def test_the_clients_names_are_staged_and_replaced_as_a_whole() -> None:
+    fake = FakeBigQuery()
+    clients = [Client("kvitka", "Квітка", ()), Client("nordic-gear", "Nordic Gear", ())]
+
+    assert _landing(fake).replace_clients(RUN, clients) == 2
+
+    ((staging, loaded),) = fake.loads
+    assert staging == "adspend-demo.adspend_landing._stage_20261202T093000Z_00ab12cd_clients"
+    assert loaded[0] == {
+        "client_id": "kvitka",
+        "client_name": "Квітка",
+        "run_id": RUN.id,
+        "loaded_at": NOW.isoformat(),
+    }
+    (merge,) = fake.merges()
+    sql = " ".join(merge.sql.split())
+    assert "MERGE `adspend-demo.adspend_landing.landing_client` AS target" in sql
+    assert "WHEN NOT MATCHED BY SOURCE THEN DELETE" in sql
+    assert fake.deleted == [staging]
+
+
+def test_a_refused_clients_merge_is_a_storage_error() -> None:
+    fake = FakeBigQuery(failures={"landing_client` AS target": google_errors.BadRequest("no")})
+
+    with pytest.raises(StorageError, match="BigQuery: replacing the clients failed"):
+        _landing(fake).replace_clients(RUN, [Client("kvitka", "Kvitka", ())])
 
 
 def test_budgets_are_staged_and_replaced_as_a_whole_by_one_merge() -> None:

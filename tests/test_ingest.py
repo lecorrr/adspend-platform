@@ -32,6 +32,7 @@ from adspend.core.ports import CampaignSource
 from adspend.ingest import (
     ingest_accounts,
     ingest_budgets,
+    ingest_clients,
     ingest_fx,
     lookback_windows,
     trailing_windows,
@@ -88,6 +89,7 @@ class MemorySink:
     windows: dict[str, list[CampaignDay]] = field(default_factory=dict)
     rates: list[FxRate] = field(default_factory=list)
     budgets: list[Budget] = field(default_factory=list)
+    clients: list[Client] = field(default_factory=list)
 
     def replace_window(
         self, run: Run, account: AdAccount, window: DateWindow, rows: Sequence[CampaignDay]
@@ -102,6 +104,10 @@ class MemorySink:
     def replace_budgets(self, run: Run, budgets: Sequence[Budget]) -> int:
         self.budgets = list(budgets)
         return len(budgets)
+
+    def replace_clients(self, run: Run, clients: Sequence[Client]) -> int:
+        self.clients = list(clients)
+        return len(clients)
 
     def totals(self) -> list[LandedTotal]:
         return []
@@ -358,3 +364,23 @@ def test_a_warehouse_failure_on_the_budgets_is_reported() -> None:
 
     assert result.error == "BigQuery: replacing the budgets failed: 503"
     assert result.rows == 0
+
+
+def test_the_clients_names_are_replaced_and_counted() -> None:
+    sink = MemorySink()
+    clients = [Client("acme", "Acme", ()), Client("beta", "Бета", ())]
+
+    result = ingest_clients(RUN, clients, sink)
+
+    assert (result.rows, result.error) == (2, None)
+    assert sink.clients == clients
+
+
+def test_a_warehouse_failure_on_the_clients_is_reported() -> None:
+    class Refusing(MemorySink):
+        def replace_clients(self, run: Run, clients: Sequence[Client]) -> int:
+            raise StorageError("BigQuery: replacing the clients failed: 503")
+
+    result = ingest_clients(RUN, [Client("acme", "Acme", ())], Refusing())
+
+    assert (result.rows, result.error) == (0, "BigQuery: replacing the clients failed: 503")

@@ -20,7 +20,7 @@ from google.cloud.bigquery.table import RowIterator
 
 from adspend.core.dates import DateWindow
 from adspend.core.errors import ConfigError, StorageError
-from adspend.core.models import AdAccount, Budget, CampaignDay, FxRate, LandedTotal, Run
+from adspend.core.models import AdAccount, Budget, CampaignDay, Client, FxRate, LandedTotal, Run
 
 log = logging.getLogger(__name__)
 
@@ -84,6 +84,20 @@ _MIGRATIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
             """,
         ),
     ),
+    (
+        "0003_clients",
+        (
+            """
+            CREATE TABLE IF NOT EXISTS `{dataset}.landing_client` (
+                client_id STRING NOT NULL,
+                client_name STRING NOT NULL,
+                run_id STRING NOT NULL,
+                loaded_at TIMESTAMP NOT NULL,
+                PRIMARY KEY (client_id) NOT ENFORCED
+            )
+            """,
+        ),
+    ),
 )
 
 # ON FALSE matches nothing: every staged row is inserted and every target row in the account's
@@ -135,6 +149,17 @@ WHEN NOT MATCHED BY TARGET THEN
     VALUES (source.client_id, source.month, source.budget_micros, source.run_id, source.loaded_at)
 """
 
+# So are the clients' names.
+_REPLACE_CLIENTS = """
+MERGE `{target}` AS target
+USING `{staging}` AS source
+ON FALSE
+WHEN NOT MATCHED BY SOURCE THEN DELETE
+WHEN NOT MATCHED BY TARGET THEN
+    INSERT (client_id, client_name, run_id, loaded_at)
+    VALUES (source.client_id, source.client_name, source.run_id, source.loaded_at)
+"""
+
 _CREATE_MIGRATIONS = """
 CREATE TABLE IF NOT EXISTS `{table}` (version STRING NOT NULL, applied_at TIMESTAMP NOT NULL)
 """
@@ -183,6 +208,12 @@ _BUDGET_STAGING = (
     bigquery.SchemaField("client_id", "STRING", mode="REQUIRED"),
     bigquery.SchemaField("month", "DATE", mode="REQUIRED"),
     bigquery.SchemaField("budget_micros", "INT64", mode="REQUIRED"),
+    bigquery.SchemaField("run_id", "STRING", mode="REQUIRED"),
+    bigquery.SchemaField("loaded_at", "TIMESTAMP", mode="REQUIRED"),
+)
+_CLIENT_STAGING = (
+    bigquery.SchemaField("client_id", "STRING", mode="REQUIRED"),
+    bigquery.SchemaField("client_name", "STRING", mode="REQUIRED"),
     bigquery.SchemaField("run_id", "STRING", mode="REQUIRED"),
     bigquery.SchemaField("loaded_at", "TIMESTAMP", mode="REQUIRED"),
 )
@@ -267,6 +298,23 @@ class BigQueryLanding:
             sql = _REPLACE_BUDGETS.format(target=f"{self._dataset}.landing_budget", staging=staging)
             with self._merge_lock:
                 self._query("replacing the budgets", sql)
+        return len(records)
+
+    def replace_clients(self, run: Run, clients: Sequence[Client]) -> int:
+        loaded_at = self._now().isoformat()
+        records: list[Record] = [
+            {
+                "client_id": client.id,
+                "client_name": client.name,
+                "run_id": run.id,
+                "loaded_at": loaded_at,
+            }
+            for client in clients
+        ]
+        with self._staging(_staging_name(run, "clients"), _CLIENT_STAGING, records) as staging:
+            sql = _REPLACE_CLIENTS.format(target=f"{self._dataset}.landing_client", staging=staging)
+            with self._merge_lock:
+                self._query("replacing the clients", sql)
         return len(records)
 
     def totals(self) -> list[LandedTotal]:

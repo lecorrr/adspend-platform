@@ -24,6 +24,7 @@ from adspend.core.money import from_micros
 from adspend.core.platforms import Platform
 from adspend.ingest import (
     BudgetsResult,
+    ClientsResult,
     FxResult,
     IngestReport,
     WindowFor,
@@ -114,7 +115,9 @@ def _parser() -> argparse.ArgumentParser:
     fx.set_defaults(handler=_fx)
 
     budgets = commands.add_parser(
-        "budgets", help="replace the budgets in the landing tables with the app's or the file's"
+        "budgets",
+        help="replace the clients' names and budgets in the landing tables with the app's or the "
+        "files'",
     )
     budgets.set_defaults(handler=_budgets)
 
@@ -189,8 +192,11 @@ def _fx(args: argparse.Namespace, settings: Settings) -> int:
 
 
 def _budgets(args: argparse.Namespace, settings: Settings) -> int:
+    run = Run.start()
+    clients = loading.clients(settings)
     budgets = loading.budgets(settings)
-    return _print_budgets(loading.land_budgets(settings, Run.start(), budgets))
+    named = _print_clients(loading.land_clients(settings, run, clients))
+    return max(named, _print_budgets(loading.land_budgets(settings, run, budgets)))
 
 
 def _demo(args: argparse.Namespace, settings: Settings) -> int:
@@ -199,8 +205,11 @@ def _demo(args: argparse.Namespace, settings: Settings) -> int:
     clients = loading.clients(settings)
     budgets = loading.budgets(settings)
     landed = loading.land_synthetic(settings, run, clients, as_of, args.days, args.seed)
+    named = loading.land_clients(settings, run, clients)
     budgeted = loading.land_budgets(settings, run, budgets)
-    return max(_print_landed(landed, clients, settings), _print_budgets(budgeted))
+    return max(
+        _print_landed(landed, clients, settings), _print_clients(named), _print_budgets(budgeted)
+    )
 
 
 def _daily(args: argparse.Namespace, settings: Settings) -> int:
@@ -235,7 +244,11 @@ def _daily(args: argparse.Namespace, settings: Settings) -> int:
             settings, run, all_accounts(clients), lookback_windows(run), wiring.http_client
         )
         landed = max(rated, _print_accounts(report, settings))
-    landed = max(landed, _print_budgets(loading.land_budgets(settings, run, budgets)))
+    landed = max(
+        landed,
+        _print_clients(loading.land_clients(settings, run, clients)),
+        _print_budgets(loading.land_budgets(settings, run, budgets)),
+    )
     built = transform.run(build, settings)
     summary = (
         f"daily run {run.id} as of {as_of}: landing {_outcome(landed)}, models {_outcome(built)}"
@@ -275,6 +288,14 @@ def _print_fx(result: FxResult, wanted: frozenset[str]) -> int:
     print(
         f"ok   exchange rates {result.window}: {result.rows} rows for {', '.join(sorted(wanted))}"
     )
+    return 0
+
+
+def _print_clients(result: ClientsResult) -> int:
+    if result.error:
+        print(f"FAIL clients: {result.error}")
+        return 1
+    print(f"ok   clients: {result.rows} named")
     return 0
 
 

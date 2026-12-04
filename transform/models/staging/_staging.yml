@@ -32,6 +32,12 @@ models:
           arguments:
             columns: ["day", "currency"]
 
+  - name: stg_clients
+    description: Each client the app or the accounts file lists now, with its name.
+    columns:
+      - name: client_id
+        data_tests: [not_null, unique]
+
   - name: stg_budgets
     description: Each client's budget per month in hryvnias, as the app or the budgets file set it.
     columns:

@@ -17,7 +17,7 @@ from anyio import to_thread
 from adspend.core.dates import DateWindow, local_today, trailing_window
 from adspend.core.errors import AdspendError, ConfigError
 from adspend.core.landing import check_account, check_rows
-from adspend.core.models import AdAccount, Budget, Run
+from adspend.core.models import AdAccount, Budget, Client, Run
 from adspend.core.platforms import Platform
 from adspend.core.ports import CampaignSource, FxSource, LandingSink, RawArchive
 
@@ -61,6 +61,12 @@ class FxResult:
 class BudgetsResult:
     rows: int = 0
     clients: int = 0
+    error: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ClientsResult:
+    rows: int = 0
     error: str | None = None
 
 
@@ -137,6 +143,17 @@ def ingest_budgets(run: Run, budgets: Sequence[Budget], sink: LandingSink) -> Bu
     clients = len({budget.client_id for budget in budgets})
     log.info("budgets: %d months for %d clients", count, clients)
     return BudgetsResult(rows=count, clients=clients)
+
+
+def ingest_clients(run: Run, clients: Sequence[Client], sink: LandingSink) -> ClientsResult:
+    """Replaces the clients' ids and names in the landing tables with these."""
+    try:
+        count = sink.replace_clients(run, clients)
+    except AdspendError as e:
+        log.error("clients failed: %s", e)
+        return ClientsResult(error=str(e))
+    log.info("clients: %d named", count)
+    return ClientsResult(rows=count)
 
 
 async def _ingest_account(
