@@ -40,6 +40,12 @@ transform-bigquery = [
 mcp = [
     "mcp>=2.3,<3",
 ]
+# The assistant: the MCP client that reaches the warehouse's tools, and the HTTP client that
+# calls Gemini's REST API (the MCP SDK's own).
+assistant = [
+    "httpx2>=2.17,<3",
+    "mcp>=2.3,<3",
+]
 
 # The app on Cloud Run: clients, budgets, pacing and alerts, on Postgres.
 web = [
@@ -63,7 +69,7 @@ adspend-web = "adspend.web.manage:main"
 [dependency-groups]
 dev = [
     # The tests run the fake platforms in process; every adapter and the models are developed here.
-    "adspend-platform[fakeads,gcp,mcp,transform,web]",
+    "adspend-platform[assistant,fakeads,gcp,mcp,transform,web]",
     "coverage[toml]>=7.17.4,<8",
     # The app's tests sign Google-style identity tokens with a key of their own.
     "cryptography>=51,<52",
@@ -105,13 +111,16 @@ max-complexity = 10
 max-args = 8
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101", "S105", "S106", "S107", "S311", "PLR0913"]
+# Tests ask and answer in Ukrainian too: its letters are not lookalikes there.
+"tests/**" = ["S101", "S105", "S106", "S107", "S311", "PLR0913", "RUF001"]
 # The live checks query the throwaway datasets they create by name.
 "tests/live/**" = ["S101", "S105", "S106", "S107", "S311", "PLR0913", "S608"]
 "src/adspend/cli.py" = ["T20"]
 "src/adspend/billing_cli.py" = ["T20"]
 "src/adspend/assistant_cli.py" = ["T20"]
 "scripts/**" = ["T20"]
+# Figures written in Ukrainian: "тис." and "млн" are words to find, not lookalike letters.
+"src/adspend/assistant/figures.py" = ["RUF001"]
 # The synthetic generator draws pseudo-random numbers on purpose; nothing here is security.
 "src/adspend/synthetic/**" = ["S311"]
 "src/adspend/fakeads/**" = ["S311"]
@@ -194,22 +203,24 @@ layers = [
     "adspend.billing_cli | adspend.assistant_cli",
     "adspend.loading | adspend.transform",
     "adspend.wiring",
-    "adspend.settings | adspend.fakeads",
+    "adspend.settings | adspend.fakeads | adspend.evals",
     "adspend.ingest | adspend.invoicing | adspend.warehouse_tools",
-    "adspend.connectors | adspend.storage | adspend.synthetic",
+    "adspend.connectors | adspend.storage | adspend.synthetic | adspend.assistant",
     "adspend.core",
 ]
 
 [[tool.importlinter.contracts]]
 name = "Adapters do not import each other"
 type = "independence"
-modules = ["adspend.connectors", "adspend.storage", "adspend.synthetic"]
+modules = ["adspend.connectors", "adspend.storage", "adspend.synthetic", "adspend.assistant"]
 
 [[tool.importlinter.contracts]]
 name = "The core has no I/O dependencies"
 type = "forbidden"
 source_modules = ["adspend.core"]
-forbidden_modules = ["httpx", "duckdb", "fastapi", "uvicorn", "pydantic_settings", "mcp"]
+forbidden_modules = [
+    "httpx", "httpx2", "duckdb", "fastapi", "uvicorn", "pydantic_settings", "mcp", "jwt",
+]
 
 [[tool.importlinter.contracts]]
 name = "The pipeline knows the app only by its API"
@@ -223,24 +234,27 @@ source_modules = [
     "adspend.wiring",
     "adspend.settings",
     "adspend.fakeads",
+    "adspend.evals",
     "adspend.ingest",
     "adspend.invoicing",
     "adspend.warehouse_tools",
     "adspend.connectors",
     "adspend.storage",
     "adspend.synthetic",
+    "adspend.assistant",
     "adspend.core",
 ]
 forbidden_modules = ["adspend.web", "django"]
 
 [[tool.importlinter.contracts]]
-name = "The app uses the pipeline's core and nothing else of it"
+name = "The app uses the pipeline's core and the assistant, nothing else of it"
 type = "forbidden"
 source_modules = ["adspend.web"]
 forbidden_modules = [
     "adspend.cli",
     "adspend.billing_cli",
     "adspend.assistant_cli",
+    "adspend.evals",
     "adspend.warehouse_tools",
     "adspend.loading",
     "adspend.transform",
@@ -260,6 +274,18 @@ forbidden_modules = [
 name = "Inside the app: the API and the pages over pacing over clients"
 type = "layers"
 layers = ["adspend.web.api | adspend.web.pages", "adspend.web.pacing", "adspend.web.clients"]
+
+[[tool.importlinter.contracts]]
+name = "The assistant reaches the warehouse only through MCP"
+type = "forbidden"
+source_modules = ["adspend.assistant"]
+forbidden_modules = [
+    "adspend.warehouse_tools",
+    "adspend.storage",
+    "adspend.connectors",
+    "duckdb",
+    "google",
+]
 
 [[tool.importlinter.contracts]]
 name = "Connectors know only the platforms, not the fake server"

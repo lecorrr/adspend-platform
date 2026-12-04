@@ -263,6 +263,14 @@ def test_a_missing_warehouse_says_to_build_the_models(tmp_path: Path) -> None:
         DuckDBWarehouse(tmp_path / "analytics.duckdb")
 
 
+def test_the_evals_queries_only_read(eval_warehouse: Path) -> None:
+    reader = DuckDBWarehouse(eval_warehouse)
+
+    assert reader.values("SELECT through_day FROM warehouse_as_of") == (date(2026, 12, 3),)
+    with pytest.raises(StorageError, match="failed"):
+        reader.values("CREATE TABLE notes AS SELECT 1")
+
+
 def test_on_bigquery_the_same_reads_bind_every_value() -> None:
     fake = FakeBigQuery(
         rows={

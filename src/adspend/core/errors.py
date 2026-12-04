@@ -18,7 +18,8 @@ class StorageError(AdspendError):
 
 
 class ConnectorError(AdspendError):
-    """A call to an ad platform or rate source failed.
+    """A call to an outside service failed: an ad platform, the NBU, the app, ERPNext, Gemini or
+    the warehouse's MCP server.
 
     transient: trying again later can succeed (rate limit, timeout, server error).
     retry_after_s: how long the platform asked to wait, when it said.

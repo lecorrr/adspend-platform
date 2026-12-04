@@ -28,6 +28,10 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+assistant = [
+    { name = "httpx2" },
+    { name = "mcp" },
+]
 fakeads = [
     { name = "fastapi" },
     { name = "uvicorn" },
@@ -61,7 +65,7 @@ web = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "adspend-platform", extra = ["fakeads", "gcp", "mcp", "transform", "web"] },
+    { name = "adspend-platform", extra = ["assistant", "fakeads", "gcp", "mcp", "transform", "web"] },
     { name = "coverage" },
     { name = "cryptography" },
     { name = "django-stubs" },
@@ -91,6 +95,8 @@ requires-dist = [
     { name = "google-cloud-storage", marker = "extra == 'gcp'", specifier = ">=3.17,<4" },
     { name = "gunicorn", marker = "extra == 'web'", specifier = ">=27.0,<28" },
     { name = "httpx", specifier = ">=0.29,<0.30" },
+    { name = "httpx2", marker = "extra == 'assistant'", specifier = ">=2.17,<3" },
+    { name = "mcp", marker = "extra == 'assistant'", specifier = ">=2.3,<3" },
     { name = "mcp", marker = "extra == 'mcp'", specifier = ">=2.3,<3" },
     { name = "psycopg", extras = ["binary"], marker = "extra == 'web'", specifier = ">=3.3.9,<3.4" },
     { name = "pydantic", specifier = ">=2.14,<3" },
@@ -99,11 +105,11 @@ requires-dist = [
     { name = "uvicorn", marker = "extra == 'fakeads'", specifier = ">=0.38,<1" },
     { name = "whitenoise", marker = "extra == 'web'", specifier = ">=6.12,<7" },
 ]
-provides-extras = ["fakeads", "gcp", "transform", "transform-bigquery", "mcp", "web"]
+provides-extras = ["fakeads", "gcp", "transform", "transform-bigquery", "mcp", "assistant", "web"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "adspend-platform", extras = ["fakeads", "gcp", "mcp", "transform", "web"] },
+    { name = "adspend-platform", extras = ["assistant", "fakeads", "gcp", "mcp", "transform", "web"] },
     { name = "coverage", extras = ["toml"], specifier = ">=7.17.4,<8" },
     { name = "cryptography", specifier = ">=51,<52" },
     { name = "django-stubs", specifier = ">=6.1.2,<6.2" },

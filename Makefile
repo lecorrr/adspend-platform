@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 .PHONY: help install format check test live fake-ads ingest fx accounts totals demo transform up down \
-	db web web-up erpnext-up erpnext-down erpnext-setup erpnext-test bill mcp eval-data
+	db web web-up erpnext-up erpnext-down erpnext-setup erpnext-test bill mcp ask eval-data eval
 
 # A global PYTHONPATH, such as the one a sourced ROS 2 setup sets, would put its
 # packages and pytest plugins ahead of the virtual environment's.
@@ -16,8 +16,8 @@ AS_OF_VAR := $(if $(AS_OF),--vars '{as_of: "$(AS_OF)"}')
 # The local ERPNext, and the folder its two key files go to: ADSPEND_DATA_DIR's default.
 ERPNEXT_URL := http://localhost:$(or $(ERPNEXT_PORT),8080)
 KEYS_DIR ?= data
-# The eval warehouse: the eval clients' synthetic data as of one fixed day, in a folder of its
-# own. Set here, these win over .env, and the clients come from the file.
+# The assistant's eval warehouse: the eval clients' synthetic data as of the eval set's day, in a
+# folder of its own. Set here, these win over .env, and the clients come from the file.
 EVAL_AS_OF := 2026-12-04
 EVAL := ADSPEND_WAREHOUSE=duckdb ADSPEND_DATA_DIR=data/eval ADSPEND_APP__URL= \
 	ADSPEND_BUDGETS_FILE=config/budgets.synthetic.csv
@@ -45,7 +45,9 @@ help:
 	@echo "erpnext-test   the billing tests against the local ERPNext as well as the fake"
 	@echo "erpnext-down   stop ERPNext; its data stays in its volumes"
 	@echo "mcp        the warehouse's MCP tools on http://127.0.0.1:8090/mcp"
-	@echo "eval-data  the eval warehouse in data/eval, as of 4 December 2026"
+	@echo "ask        a question to the assistant: make ask Q=\"How much did Kvitka spend?\""
+	@echo "eval-data  the eval warehouse in data/eval, as of the eval set's day"
+	@echo "eval       the assistant's eval set (SPLIT=dev|test|all, TRIALS=n optional)"
 
 install:
 	uv sync --locked
@@ -139,6 +141,12 @@ erpnext-test:
 mcp:
 	$(RUN) adspend mcp --http
 
+ask:
+	$(RUN) adspend ask "$(Q)"
+
 eval-data:
 	$(EVAL) $(RUN) adspend --accounts evals/accounts.toml demo --as-of $(EVAL_AS_OF) --days 126
 	$(EVAL) $(DBT) build $(DBT_PROJECT) --vars '{as_of: "$(EVAL_AS_OF)"}'
+
+eval:
+	$(EVAL) $(RUN) adspend eval --split $(or $(SPLIT),dev) $(if $(TRIALS),--trials $(TRIALS))

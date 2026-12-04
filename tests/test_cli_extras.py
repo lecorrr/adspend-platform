@@ -48,3 +48,14 @@ def test_the_mcp_server_says_which_extra_it_needs(args: tuple[str, ...]) -> None
 
     assert done.returncode == 2
     assert "error: the MCP server needs its extra: uv sync --extra mcp" in done.stderr
+
+
+@pytest.mark.parametrize("args", [("ask", "How much?"), ("eval",)])
+def test_the_assistant_says_which_extras_it_needs(args: tuple[str, ...]) -> None:
+    done = _adspend(*args, missing=frozenset({"httpx2"}))
+
+    assert done.returncode == 2
+    assert (
+        "error: the assistant needs its extras: uv sync --extra assistant --extra mcp"
+        in done.stderr
+    )

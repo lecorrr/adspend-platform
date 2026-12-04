@@ -82,6 +82,17 @@ class DuckDBWarehouse:
         source = f"{model} in {self._path}"
         return tuple(row.from_warehouse(r, source) for r in self._read(statement, model))
 
+    def values(self, query: str) -> tuple[object, ...]:
+        """Every value of every row a query returns, with the models' names unqualified: the
+        evals' expectations. The file is opened read-only, so a query can only read."""
+        try:
+            with duckdb.connect(str(self._path), read_only=True) as db:
+                db.execute("SET search_path = 'analytics.analytics'")
+                rows = db.execute(query).fetchall()
+        except duckdb.Error as e:
+            raise StorageError(f"DuckDB: {query!r} on {self._path} failed: {e}") from e
+        return tuple(value for row in rows for value in row)
+
     def _read(self, statement: Statement, model: str) -> list[Record]:
         params = {param.name: param.value for param in statement.params}
         try:

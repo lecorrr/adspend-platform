@@ -27,6 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SYNTHETIC_ACCOUNTS = ROOT / "config" / "accounts.synthetic.toml"
 SYNTHETIC_BUDGETS = ROOT / "config" / "budgets.synthetic.csv"
 EVAL_ACCOUNTS = ROOT / "evals" / "accounts.toml"
+EVAL_CASES = ROOT / "evals" / "cases.toml"
 EVAL_AS_OF = date(2026, 12, 4)
 NOW = datetime(2026, 12, 2, 9, 30, tzinfo=UTC)
 AS_OF = date(2026, 12, 2)

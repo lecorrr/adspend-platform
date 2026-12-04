@@ -1,6 +1,6 @@
 """The `adspend` command: the fake platforms, ingestion, exchange rates, budgets, account checks,
 the daily run that lands the data and builds the models, the monthly billing in ERPNext, and the
-warehouse's MCP server."""
+assistant: its MCP server over the warehouse, a question from the command line, and its evals."""
 
 import argparse
 import logging

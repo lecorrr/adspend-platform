@@ -6,7 +6,8 @@ credentials for each platform in use must be set. Independently, the landing tab
 local DuckDB file or in BigQuery, and the raw archive on disk or in Cloud Storage.
 
 Billing reads the warehouse's models and writes draft invoices to ERPNext, with the key of a
-user that `adspend erpnext setup` makes with an administrator's key.
+user that `adspend erpnext setup` makes with an administrator's key. The assistant's commands call
+Gemini with a key from Google AI Studio.
 
 ADSPEND_ENV_FILE names a file to read instead of .env; the Cloud Run job mounts its secrets as one.
 """
@@ -19,6 +20,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, SecretStr, ValidationError, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from adspend.assistant.config import DEFAULT_MODEL, GeminiConfig, Thinking
 from adspend.connectors.erpnext import ErpNextConfig
 from adspend.connectors.google_ads import GoogleAdsConfig
 from adspend.connectors.meta import MetaConfig
@@ -31,6 +33,7 @@ _SYNTHETIC_CREDENTIAL = "synthetic"
 _ACCOUNTS_DOC = "docs/setup/accounts.md"
 _GOOGLE_CLOUD_DOC = "docs/setup/google-cloud.md"
 _ERPNEXT_DOC = "docs/setup/erpnext.md"
+_ASSISTANT_DOC = "docs/setup/assistant.md"
 # Google's rules for project ids, dataset names and bucket names; they also keep the names safe
 # to write into SQL and object paths.
 _PROJECT = r"^([a-z][a-z0-9-]{4,28}[a-z0-9])?$"
@@ -125,6 +128,15 @@ class BillingSettings(BaseModel):
     settle_days: int = Field(default=3, ge=0, le=28)
 
 
+class GeminiSettings(BaseModel):
+    # A key from Google AI Studio. Never in git: .env, or Secret Manager on Google Cloud.
+    api_key: SecretStr = SecretStr("")
+    model: str = Field(default=DEFAULT_MODEL, pattern=r"^[a-z0-9][a-z0-9.-]*$")
+    # Gemini 3 models take a thinking level; leave it empty for a model that does not.
+    thinking: Thinking = "low"
+    timeout_s: float = Field(default=60.0, gt=0)
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="ADSPEND_",
@@ -155,6 +167,7 @@ class Settings(BaseSettings):
     app: AppSettings = Field(default_factory=AppSettings)
     erpnext: ErpNextSettings = Field(default_factory=ErpNextSettings)
     billing: BillingSettings = Field(default_factory=BillingSettings)
+    gemini: GeminiSettings = Field(default_factory=GeminiSettings)
 
     def google_ads_config(self) -> GoogleAdsConfig:
         google = self.google_ads
@@ -237,6 +250,11 @@ class Settings(BaseSettings):
             ADSPEND_ERPNEXT__ADMIN_API_SECRET=secret,
         )
         return ErpNextConfig(erpnext.url, erpnext.admin_api_key, secret)
+
+    def gemini_config(self) -> GeminiConfig:
+        key = self.gemini.api_key.get_secret_value()
+        _require("The assistant", _ASSISTANT_DOC, ADSPEND_GEMINI__API_KEY=key)
+        return GeminiConfig(api_key=key, model=self.gemini.model, thinking=self.gemini.thinking)
 
     def gcs_bucket(self) -> str:
         _require(
