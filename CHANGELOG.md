@@ -3,6 +3,13 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 uses [semantic versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- CI's billing job stopped before its tests: the app's tests demanded their database in CI even
+  when `-m erpnext` had left them out. They now ask for it only when they are selected.
+
 ## [0.5.0] - 2026-12-04
 
 ### Added

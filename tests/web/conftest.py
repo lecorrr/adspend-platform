@@ -30,6 +30,9 @@ _SPEND = {
 }
 
 
+# Last, after -m has deselected what will not run: a job that selects other tests alone, such as
+# the billing job's `-m erpnext`, needs no database.
+@pytest.hookimpl(trylast=True)
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     if os.environ.get("ADSPEND_TEST_DATABASE_URL"):
         return
