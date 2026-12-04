@@ -132,3 +132,14 @@ variable "clients_from_app" {
     error_message = "The daily job can take its clients from the app only when the app runs: set web = true as well."
   }
 }
+
+variable "assistant" {
+  description = "Whether the app has the assistant's page: the warehouse's MCP server as a private Cloud Run service, and the Gemini key the app reads. Add the key's value first (docs/setup/assistant.md), because the app reads it when it starts."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = var.assistant == false || var.web
+    error_message = "The assistant is a page of the app: set web = true as well."
+  }
+}

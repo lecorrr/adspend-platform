@@ -1,7 +1,8 @@
 """The assistant's reads from the models dbt builds in BigQuery.
 
 Only the analytics dataset is read: the models are tables, so a reader needs no access to the
-landing dataset the staging views stand on.
+landing dataset the staging views stand on. Each read bills at most MAX_BYTES_BILLED, so a
+question cannot run up the bill whatever the model asks for.
 """
 
 import re
@@ -26,6 +27,8 @@ from adspend.core.warehouse import (
 from adspend.storage import warehouse_sql as sql
 from adspend.storage.warehouse_sql import Dialect, Statement
 
+# The models are small; BigQuery bills at least 10 MB for each table a query reads.
+MAX_BYTES_BILLED = 100 * 1024 * 1024
 # Names are written into SQL, so they are checked against what BigQuery allows; no backticks.
 _PROJECT = re.compile(r"[a-z][a-z0-9.:-]{4,62}[a-z0-9]")
 _DATASET = re.compile(r"[A-Za-z0-9_]{1,1024}")
@@ -93,7 +96,8 @@ class BigQueryWarehouse:
             query_parameters=[
                 bigquery.ScalarQueryParameter(param.name, param.kind, param.value)
                 for param in statement.params
-            ]
+            ],
+            maximum_bytes_billed=MAX_BYTES_BILLED,
         )
         try:
             rows = self._client.query(

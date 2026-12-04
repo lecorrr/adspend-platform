@@ -22,6 +22,10 @@ locals {
     ADSPEND_WEB_API_CALLERS  = google_service_account.job.email
   }
 
+  # The service's own: the migration job needs neither the assistant nor its key.
+  web_service_env     = merge(local.web_env, local.assistant_env)
+  web_service_secrets = merge(local.web_secrets, local.assistant_secrets)
+
   # Google's sample images, until the deploy workflow sets the release's.
   placeholder_service_image = "us-docker.pkg.dev/cloudrun/container/hello:latest"
 }
@@ -29,7 +33,7 @@ locals {
 resource "google_service_account" "web" {
   account_id   = "adspend-web"
   display_name = "adspend app"
-  description  = "Runs the app and its migrations: reads its two secrets, and nothing else."
+  description  = "Runs the app and its migrations: reads its secrets, and calls the MCP server when the assistant runs."
 
   depends_on = [google_project_service.used]
 }
@@ -92,7 +96,7 @@ resource "google_cloud_run_v2_service" "web" {
       }
 
       dynamic "env" {
-        for_each = local.web_env
+        for_each = local.web_service_env
         content {
           name  = env.key
           value = env.value
@@ -100,7 +104,7 @@ resource "google_cloud_run_v2_service" "web" {
       }
 
       dynamic "env" {
-        for_each = local.web_secrets
+        for_each = local.web_service_secrets
         content {
           name = env.key
           value_source {

@@ -13,6 +13,9 @@ output "github_variables" {
       "GCP_WEB_SERVICE=${google_cloud_run_v2_service.web[0].name}",
       "GCP_WEB_MIGRATE_JOB=${google_cloud_run_v2_job.web_migrate[0].name}",
     ] : [],
+    var.assistant ? [
+      "GCP_MCP_SERVICE=${google_cloud_run_v2_service.mcp[0].name}",
+    ] : [],
   ))
 }
 

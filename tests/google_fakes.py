@@ -45,6 +45,8 @@ class FakeBigQuery:
     # A failure for the first statement or load whose text contains the key.
     failures: dict[str, Exception] = field(default_factory=dict)
     statements: list[Statement] = field(default_factory=list)
+    # The settings each query ran with, in order.
+    query_configs: list[bigquery.QueryJobConfig | None] = field(default_factory=list)
     loads: list[tuple[str, list[dict[str, Any]]]] = field(default_factory=list)
     created: dict[str, datetime | None] = field(default_factory=dict)
     deleted: list[str] = field(default_factory=list)
@@ -103,6 +105,7 @@ class FakeBigQuery:
     ) -> FakeJob:
         params = {p.name: p.value for p in job_config.query_parameters} if job_config else {}
         self.statements.append(Statement(sql, params))
+        self.query_configs.append(job_config)
         error = self._failure(sql)
         if "MERGE" in sql:
             self._merge()

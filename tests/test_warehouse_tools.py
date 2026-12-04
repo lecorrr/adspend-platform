@@ -320,6 +320,9 @@ def test_on_bigquery_the_same_reads_bind_every_value() -> None:
         "first": date(2026, 11, 1),
         "last": date(2026, 11, 30),
     }
+    assert {config.maximum_bytes_billed for config in fake.query_configs if config} == {
+        100 * 1024 * 1024
+    }
 
 
 def test_on_bigquery_every_read_goes_to_its_model() -> None:

@@ -220,7 +220,7 @@ jobs:
           docker compose run --rm adspend totals | tee "$RUNNER_TEMP/totals.txt"
           test "$(wc -l < "$RUNNER_TEMP/totals.txt")" -eq 8
       - name: Build the Cloud Run image
-        run: docker build --build-arg EXTRAS="fakeads gcp transform-bigquery" --tag adspend-platform:cloud .
+        run: docker build --build-arg EXTRAS="fakeads gcp mcp transform-bigquery" --tag adspend-platform:cloud .
       - name: Parse the models in it on a read-only root, as the job runs
         run: |
           docker run --rm --read-only --tmpfs /tmp --env ADSPEND_WAREHOUSE=bigquery \
@@ -235,6 +235,15 @@ jobs:
           code=$?
           cat "$RUNNER_TEMP/daily.txt"
           test "$code" -eq 2 && grep -q "no Google Cloud credentials" "$RUNNER_TEMP/daily.txt"
+      - name: Start the MCP server in it, as Cloud Run does; it too stops at the warehouse
+        run: |
+          set +e
+          docker run --rm --read-only --tmpfs /tmp --env ADSPEND_WAREHOUSE=bigquery \
+            --env ADSPEND_BIGQUERY__PROJECT=adspend-ci --env PORT=8080 adspend-platform:cloud \
+            mcp --http --host=0.0.0.0 2> "$RUNNER_TEMP/mcp.txt"
+          code=$?
+          cat "$RUNNER_TEMP/mcp.txt"
+          test "$code" -eq 2 && grep -q "no Google Cloud credentials" "$RUNNER_TEMP/mcp.txt"
       - name: The app in its image on a read-only root, after Postgres and the migration
         env:
           ADSPEND_WEB_SECRET_KEY: ci-only-key-ci-only-key-ci-only-key-ci-only-key-ci-only

@@ -15,3 +15,5 @@ budget_amount = 5
 # The app, after its two secrets have values; see The app in the guide:
 # web              = true
 # clients_from_app = true         # the daily job takes the clients and budgets from the app
+# The assistant's page, after the Gemini key's secret has a value; docs/setup/assistant.md:
+# assistant = true

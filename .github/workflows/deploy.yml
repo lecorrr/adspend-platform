@@ -1,9 +1,10 @@
 name: Deploy
 
-# Builds a release's images, migrates the app's database and deploys the app when it runs, then
-# points the Cloud Run job at its image and runs it once. Google credentials come from Workload
-# Identity Federation and last an hour; no key is stored anywhere. Skipped until the repository
-# variables exist, and the app's steps until its own do: docs/setup/google-cloud.md.
+# Builds a release's images, deploys the warehouse's MCP server when the assistant runs, migrates
+# the app's database and deploys the app when it runs, then points the Cloud Run job at its image
+# and runs it once. Google credentials come from Workload Identity Federation and last an hour; no
+# key is stored anywhere. Skipped until the repository variables exist, and the app's and the MCP
+# server's steps until their own do: docs/setup/google-cloud.md and docs/setup/assistant.md.
 on:
   push:
     tags: ["v*"]
@@ -33,6 +34,7 @@ jobs:
       JOB: ${{ vars.GCP_JOB }}
       REGISTRY: ${{ vars.GCP_REGION }}-docker.pkg.dev
       IMAGE: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${{ vars.GCP_REPOSITORY }}/adspend:${{ github.sha }}
+      MCP_SERVICE: ${{ vars.GCP_MCP_SERVICE }}
       WEB_SERVICE: ${{ vars.GCP_WEB_SERVICE }}
       WEB_MIGRATE_JOB: ${{ vars.GCP_WEB_MIGRATE_JOB }}
       WEB_IMAGE: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${{ vars.GCP_REPOSITORY }}/adspend-web:${{ github.sha }}
@@ -50,8 +52,9 @@ jobs:
       - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
         with:
           version: "570.0.0"
-      - name: Build the job's image with the Google Cloud adapters and dbt for BigQuery
-        run: docker build --pull --build-arg EXTRAS="fakeads gcp transform-bigquery" --tag "$IMAGE" .
+      # The MCP server runs from the same image, so it has the MCP extra as well.
+      - name: Build the job's image with the Google Cloud adapters, dbt for BigQuery and MCP
+        run: docker build --pull --build-arg EXTRAS="fakeads gcp mcp transform-bigquery" --tag "$IMAGE" .
       - name: Build the app's image
         if: vars.GCP_WEB_SERVICE != ''
         run: docker build --pull --target web --build-arg EXTRAS=web --tag "$WEB_IMAGE" .
@@ -66,6 +69,12 @@ jobs:
             docker push "$WEB_IMAGE"
             echo "WEB_DIGEST=$(docker inspect --format '{{index .RepoDigests 0}}' "$WEB_IMAGE")" >> "$GITHUB_ENV"
           fi
+      # Before the app, whose assistant page calls it. gcloud waits for the new revision to start.
+      - name: Deploy the warehouse's MCP server from the job's image
+        if: vars.GCP_MCP_SERVICE != ''
+        run: |
+          gcloud run services update "$MCP_SERVICE" --image "$DIGEST" \
+            --args=mcp,--http,--host=0.0.0.0 --project "$PROJECT" --region "$REGION"
       # Before the new revision serves: its migrations add and never remove what the running one
       # uses, so the old code keeps working until the switch, and a rollback stays possible.
       # --wait runs the migration once; if it fails, so does this step, and the app is left as it was.
