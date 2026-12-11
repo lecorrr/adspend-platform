@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := help
 .PHONY: help install format check test live fake-ads ingest fx accounts totals demo transform up down \
 	db web web-up erpnext-up erpnext-down erpnext-setup erpnext-test bill mcp ask eval-data eval \
-	n8n-up relay alerts-up
+	n8n-up relay alerts-up tag
 
 # A global PYTHONPATH, such as the one a sourced ROS 2 setup sets, would put its
 # packages and pytest plugins ahead of the virtual environment's.
@@ -52,6 +52,7 @@ help:
 	@echo "n8n-up     n8n in Docker on 127.0.0.1:5678, posting alerts to the Telegram chat in .env"
 	@echo "relay      send the app's alerts to n8n as they open and resolve (beside make web)"
 	@echo "alerts-up  the app, n8n and the relay in Docker, as web-up with alerts"
+	@echo "tag        tag the release on main after its pull request is merged (CONTRIBUTING.md)"
 
 install:
 	uv sync --locked
@@ -163,3 +164,6 @@ relay:
 
 alerts-up:
 	docker compose --profile app --profile alerts up --build --detach --wait web notifier
+
+tag:
+	uv run python scripts/release.py
