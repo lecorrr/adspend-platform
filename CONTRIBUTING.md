@@ -1,5 +1,8 @@
 # Contributing
 
+New here? [docs/onboarding.md](docs/onboarding.md) walks through the first day. This page is the
+standard every change is held to.
+
 ## Setup
 
 ```sh
@@ -11,10 +14,61 @@ make demo         # synthetic data, then the models
 
 Copy `.env.example` to `.env` and set `ADSPEND_WEB_SECRET_KEY`; `ADSPEND_TEST_DATABASE_URL`
 there already points the app's tests at `make db`. Without it they are skipped, and in CI that is
-an error.
+an error. When something else on the machine has port 5432, set `POSTGRES_PORT=5433` in `.env`
+and change the port in its two database URLs to match.
 
 For billing, `make erpnext-up` starts ERPNext v16 in Docker and readies its site, and `make
 erpnext-test` runs the billing tests against it as well as against the fake.
+
+## Pull requests
+
+Nothing reaches `main` but through a pull request with every CI job green; the rulesets in
+[.github/rulesets](.github/rulesets) enforce that, for the owner too, and keep release tags from
+being moved or deleted.
+
+1. Branch from an up-to-date `main`, named for what it does: `git switch -c budget-alerts-by-email`.
+2. Commit in small steps (below), push, and open the pull request: `gh pr create`, or on GitHub.
+   Its template's checklist is ticked before anyone is asked to review.
+3. The review follows [docs/review.md](docs/review.md). When `main` moves on, the branch is brought
+   level with it and the checks run again.
+4. Merge with a merge commit, `gh pr merge --merge --delete-branch`, then pull `main`.
+
+## Definition of done
+
+A change is done when:
+
+- `make check` passes, and CI with it, the tests against Postgres, ERPNext and n8n included;
+- every rule it adds has a test that breaks it, and a fix has a test that failed before it;
+- the real entry point ran once: the command, the page, the endpoint;
+- README, ARCHITECTURE and the CHANGELOG's Unreleased section say what changed, and a choice that
+  is expensive to reverse has a decision record ([docs/adr](docs/adr/README.md));
+- anything someone would have to act on in production has a runbook
+  ([docs/runbooks](docs/runbooks/README.md));
+- the pull request says what could not be checked.
+
+## Releases
+
+Versions follow semantic versioning: new behaviour is a minor version, a fix a patch.
+
+1. In the release's pull request, set the version in `pyproject.toml`, `src/adspend/__init__.py`
+   and `transform/dbt_project.yml`, run `uv lock`, and move the CHANGELOG's Unreleased entries
+   under `## [X.Y.Z] - YYYY-MM-DD`, with a one-paragraph summary on top.
+2. After the merge, on an up-to-date `main`: `make tag`. It checks that the four files agree, that
+   the CHANGELOG has the section, and that `main` is clean and level with GitHub, then makes the
+   annotated tag `vX.Y.Z` with the section as its message.
+3. `git push origin vX.Y.Z` starts the deploy, and `gh release create vX.Y.Z --notes-from-tag`
+   publishes the notes.
+4. Watch the deploy, `gh run watch`, then ask the app itself:
+   `python3 scripts/watchdog.py --url <the app's address> --check-only`. If the release
+   misbehaves, [docs/runbooks/rollback.md](docs/runbooks/rollback.md) puts the previous one back.
+
+## When something breaks
+
+Restore the service first, from the runbook for what you see ([docs/runbooks](docs/runbooks/README.md));
+the watchdog's incident issue links the right one. Then find the cause. When people were
+affected, a short blameless postmortem goes into [docs/postmortems](docs/postmortems/README.md):
+what happened, how it was noticed, why, and what changes. Each action becomes a test, an alert, a
+guard or a runbook line, not an intention.
 
 ## Changes
 
@@ -23,7 +77,7 @@ erpnext-test` runs the billing tests against it as well as against the fake.
 - A bug fix comes with a test that fails without the fix.
 - New behaviour gets a line in [CHANGELOG.md](CHANGELOG.md) under "Unreleased".
 - A decision that is expensive to reverse (a new dependency, a storage format, a change to
-  the landing contract) gets a short record in [docs/adr](docs/adr).
+  the landing contract) gets a short record in [docs/adr](docs/adr/README.md).
 - Commit messages say what changed and why, in the imperative: "Split Meta windows that are
   too large".
 
@@ -53,7 +107,9 @@ erpnext-test` runs the billing tests against it as well as against the fake.
   use yet; a column or table is removed one release after the code stops using it.
 - Every view needs `login_required` and a permission, and every change to a client goes through
   `can_manage`. Its tests cover a visitor who is not signed in, a user without the permission and
-  the manager of another client, besides the happy path.
+  the manager of another client, besides the happy path. The API's one public route,
+  `/api/v1/health`, tells nothing of any client; a new public route is added to `PUBLIC_ROUTES`
+  in `tests/web/test_api.py` on purpose, or the tests fail.
 - A list page has a test that adds rows and expects no more queries than before, so a missing
   `select_related` shows up.
 

@@ -7,6 +7,7 @@ production by accident. The alerts' signing key is set only where n8n runs, on t
 
 import re
 from dataclasses import dataclass, field
+from datetime import time
 from typing import Annotated, Any
 from urllib.parse import parse_qsl, unquote, urlsplit
 
@@ -97,6 +98,9 @@ class WebSettings(BaseSettings):
     # without it the alerts stay on the app's pages, as on Cloud Run.
     alerts_secret: SecretStr = SecretStr("")
     alerts_url: str = LOCAL_N8N_WEBHOOK
+    # By when, in Kyiv, the daily run's pacing for yesterday should be in. The run starts at
+    # 06:17 (infra's schedule) and takes minutes; /api/v1/health calls the data stale after this.
+    data_due: time = time(7, 30)
 
     @field_validator("allowed_hosts", "api_callers", mode="before")
     @classmethod
@@ -138,6 +142,13 @@ class WebSettings(BaseSettings):
     def _alerts_secret(cls, value: SecretStr) -> SecretStr:
         if value.get_secret_value() and len(value.get_secret_value()) < 32:
             raise ValueError("the alerts' signing key has at least 32 characters")
+        return value
+
+    @field_validator("data_due")
+    @classmethod
+    def _data_due(cls, value: time) -> time:
+        if value.tzinfo is not None:
+            raise ValueError("give the time in Kyiv, such as 07:30, without a zone")
         return value
 
     def assistant(self) -> AssistantSettings:

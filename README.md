@@ -9,12 +9,14 @@ recent days in a single transaction, so a run can be repeated at any time and co
 arrive late are picked up. dbt models turn the landed days into spend in hryvnias, monthly
 client reports and budget pacing, on a local DuckDB file or on BigQuery.
 
-This is the sixth milestone of a platform on Google Cloud: it runs there every morning, set up
-by Terraform and deployed from GitHub Actions without key files; a Django app keeps the clients,
-their budgets, their contracts and the pacing alerts, and tells a Telegram chat through n8n when
-an alert opens or resolves; once a month the spend becomes draft invoices in ERPNext; and an
-assistant answers questions about the warehouse with Gemini, through read-only MCP tools, measured
-by an eval set. The [roadmap](#roadmap) says what is built and what comes next.
+This is the seventh and last milestone of a platform on Google Cloud: it runs there every
+morning, set up by Terraform and deployed from GitHub Actions without key files; a Django app
+keeps the clients, their budgets, their contracts and the pacing alerts, and tells a Telegram chat
+through n8n when an alert opens or resolves; once a month the spend becomes draft invoices in
+ERPNext; an assistant answers questions about the warehouse with Gemini, through read-only MCP
+tools, measured by an eval set; and the way it is changed and run is written down: reviews through
+pull requests, decision records, runbooks, postmortems and a watchdog. The [roadmap](#roadmap)
+says what was built when.
 
 - Google Ads API v26 (GAQL over the REST search stream), Meta Marketing API v26.0 (campaign
   insights with cursor paging) and TikTok API for Business v1.3 (the integrated report).
@@ -52,6 +54,14 @@ by an eval set. The [roadmap](#roadmap) says what is built and what comes next.
 - Alerts in Telegram: an alert that opens or resolves leaves a notice in the app's database in
   the same transaction, and a relay posts it, signed as a JWT, to an n8n workflow that sends it
   to the chat, trying again until it arrives. CI checks the whole path with the real n8n.
+- Team standards: every change through a pull request with all checks green and a review
+  checklist, rulesets that enforce it, releases tagged by `make tag` from the CHANGELOG, decision
+  records, a runbook per failure, blameless postmortems, an onboarding guide, a technical debt
+  register and weekly Dependabot updates with a week's cooldown
+  ([How it is run](#how-it-is-run)).
+- A watchdog outside Google Cloud: every morning a GitHub workflow asks the app's public
+  `/api/v1/health` whether it answers and yesterday's data is in, and opens an incident issue that
+  links the runbooks when not.
 - A local fake of all four APIs with deterministic synthetic data, because sandbox ad
   accounts report no metrics. It can inject throttling and server errors.
 - Checks against the real sandboxes and Google Cloud with `make live`.
@@ -218,7 +228,7 @@ newest day moves alerts, so a repeated or late run changes nothing.
 To run it locally, with Docker for Postgres:
 
 ```sh
-make db                # Postgres 18 on 127.0.0.1:5432
+make db                # Postgres 18 on 127.0.0.1:5432, or POSTGRES_PORT from .env
 cp .env.example .env   # then set ADSPEND_WEB_SECRET_KEY, as the comment there shows
 make web               # the migrations, the demo clients, then the app on http://127.0.0.1:8000
 ```
@@ -231,7 +241,9 @@ make web               # the migrations, the demo clients, then the app on http:
 The job's API is under `/api/v1/`: `GET clients` and `GET budgets` in the files' shape, `GET
 billing-terms` with every client's contract, and `PUT pacing/<day>` with the pacing through that
 day. It accepts a Google identity token from the job's service account, or locally the token the
-app was given; it sets no cookies.
+app was given; it sets no cookies. One route is public, `GET health`, for the watchdog: it names
+the release, the newest day the app has pacing for, and the day it should have by now, which is
+yesterday from 07:30 in Kyiv (`ADSPEND_WEB_DATA_DUE`), and nothing of any client.
 
 ## Billing
 
@@ -406,6 +418,7 @@ The app reads its own settings, which the pipeline never sees:
 | `ADSPEND_WEB_ASSISTANT_DAILY_TOTAL` | `150` | Questions a day for everyone together. |
 | `ADSPEND_WEB_ALERTS_SECRET` |  | The key, 32 characters or more, that signs alert notices; it turns the alerts to Telegram on. |
 | `ADSPEND_WEB_ALERTS_URL` | `http://127.0.0.1:5678/webhook/adspend-alerts` | n8n's webhook for the notices. |
+| `ADSPEND_WEB_DATA_DUE` | `07:30` | By when, in Kyiv, yesterday's pacing should be in; after it, `/api/v1/health` calls the data stale. |
 
 n8n's setup reads `ADSPEND_TELEGRAM_BOT_TOKEN` and `ADSPEND_TELEGRAM_CHAT_ID` from `.env`
 through the compose file, and `ADSPEND_TELEGRAM_BASE_URL` when a test points it at a fake.
@@ -413,7 +426,7 @@ through the compose file, and `ADSPEND_TELEGRAM_BASE_URL` when a test points it 
 ## Development
 
 ```sh
-make db           # Postgres for the app's tests, which are skipped without it
+make db           # Postgres for the app's tests, which are skipped without it (POSTGRES_PORT)
 make check        # format, lint, import rules, strict types, missing migrations, tests with coverage
 make transform    # the dbt models with their data and unit tests
 make erpnext-test # the billing tests against the local ERPNext as well as its fake
@@ -421,7 +434,8 @@ make erpnext-test # the billing tests against the local ERPNext as well as its f
 
 The app's tests find Postgres through `ADSPEND_TEST_DATABASE_URL` in `.env`. CI also checks the
 Terraform (`fmt`, `validate`, checkov), audits the dependencies of the images, runs
-`adspend daily` against the real app under gunicorn, builds the Cloud Run images and runs
+`adspend daily` against the real app under gunicorn and asks that app's health through the
+watchdog's own script, builds the Cloud Run images and runs
 `adspend daily` in the job's image as far as it gets without Google credentials, starts the
 app's image on a read-only root after its migrations, and creates a new ERPNext v16 site in
 Docker to set up, bill a month twice and run the billing tests against. Its alerts job runs the
@@ -440,7 +454,36 @@ scripted model and a fake of Gemini's REST API, with the real MCP server over HT
 warehouse the real dbt models build. One test ingests 45 days for
 all 8 accounts and checks that every micro of spend lands.
 Each rule of the code, the models and the app was checked by planting a bug and watching a test
-fail. [CONTRIBUTING.md](CONTRIBUTING.md) has the conventions.
+fail. Tests also hold the repository's own rules: every action pinned to a commit, every deploy
+taking the traffic, the ruleset requiring exactly CI's jobs, every relative link and anchor in the
+docs resolving, and the decision records listed with their status.
+[CONTRIBUTING.md](CONTRIBUTING.md) has the conventions.
+
+## How it is run
+
+Every change reaches `main` through a pull request whose seven CI jobs are green: the rulesets in
+[.github/rulesets](.github/rulesets) enforce that for everyone, the owner included, and keep
+release tags from being moved or deleted. The pull request template carries the review checklist,
+and [docs/review.md](docs/review.md) says what a review looks at first. After a release's pull
+request is merged, `make tag` checks that the version agrees in every file, that the CHANGELOG has
+its section and that `main` is level with GitHub, then tags it with that section as the release
+notes; pushing the tag deploys.
+
+| For | Read |
+| --- | --- |
+| A first day on the project | [docs/onboarding.md](docs/onboarding.md) |
+| The standard every change meets, and how releases are made | [CONTRIBUTING.md](CONTRIBUTING.md) |
+| Why it is built this way | [docs/adr](docs/adr/README.md), nine decision records |
+| Something broke | [docs/runbooks](docs/runbooks/README.md), a page for each failure |
+| What went wrong before, and what changed since | [docs/postmortems](docs/postmortems/README.md) |
+| What is known to be not right yet | [docs/tech-debt.md](docs/tech-debt.md) |
+
+Every morning at 05:47 UTC a GitHub workflow, outside Google Cloud, asks the app's
+`/api/v1/health` whether it answers and whether yesterday's data is in. When not, the workflow
+fails, so GitHub e-mails its owner, and it opens an incident issue that links the runbook to start
+from; the first healthy morning closes it. Dependabot proposes updates every Monday for the Python
+packages, the actions, the base images, the local stack and the Terraform providers, taking only
+releases at least a week old; the base images are pinned by digest.
 
 ## Roadmap
 
@@ -452,7 +495,7 @@ fail. [CONTRIBUTING.md](CONTRIBUTING.md) has the conventions.
 | 4 | Django app on Cloud Run: clients, budgets, pacing alerts | Done in 0.4.0 |
 | 5 | Monthly billing in ERPNext from the warehouse | Done in 0.5.0 |
 | 6 | An assistant with an MCP server over the warehouse, n8n alerts, evaluations | Done in 0.6.0 |
-| 7 | Team standards: decision records, review checklists, runbooks | Next |
+| 7 | Team standards: decision records, review checklists, runbooks | Done in 0.7.0 |
 
 Everything is planned to run within the Google Cloud free tier, and the app's database within
 Neon's free plan.

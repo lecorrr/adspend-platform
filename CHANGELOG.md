@@ -5,6 +5,70 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-11
+
+The seventh and last milestone: the way the platform is changed and run, written down and
+enforced. Every change reaches `main` through a pull request with green checks, releases are
+tagged from this file, failures have runbooks and incidents postmortems, and a watchdog outside
+Google Cloud reports a stopped project the next morning.
+
+### Added
+
+- `GET /api/v1/health`, public, for the watchdog: `status` (`ok`, or `stale` once yesterday's
+  pacing is overdue at 07:30 in Kyiv, `ADSPEND_WEB_DATA_DUE`), the release's `version`, the newest
+  day with pacing and the day expected by now. One query, never cached, nothing of any client; a
+  test keeps the API's list of public routes closed.
+- The watchdog: `.github/workflows/watchdog.yml` runs `scripts/watchdog.py` every morning at 05:47
+  UTC against the app's address (`GCP_WEB_URL`), from outside Google Cloud. A problem fails the
+  workflow, so GitHub e-mails its owner, and opens an issue labelled `incident` and `watchdog` that
+  links the runbook to start from; it comments there while the problem lasts and closes the issue
+  on the first healthy morning. `--check-only` only asks, and CI runs it against the real app after
+  the daily run.
+- Pull requests: a template with the review checklist, `docs/review.md` on what a review looks at
+  first and how to comment, `CODEOWNERS`, and rulesets in `.github/rulesets`: `main` takes only a
+  pull request whose seven CI jobs passed on a branch level with it, with every thread resolved,
+  merged with a merge commit; release tags cannot be moved or deleted.
+- `make tag` (`scripts/release.py`): after a release's merge, it checks the version in
+  `pyproject.toml`, `src/adspend/__init__.py`, `transform/dbt_project.yml` and `uv.lock`, this
+  file's section for it, and that `main` is clean and level with GitHub, then tags `vX.Y.Z` with
+  the section, each item on one line, as the release notes.
+- Runbooks in `docs/runbooks`, a page for each failure: the daily run, the app, blocked billing, a
+  failed deploy or migration, rolling back, replacing a secret, alerts, the assistant and ERPNext
+  billing; and the monthly cost review.
+- The postmortem of 10 December, when a suspended billing account stopped the daily run and the
+  app for most of a day without anyone knowing, and `docs/postmortems` on how to write one.
+- Decision record 9, on pull requests, runbooks and the watchdog; an index of the records with
+  their status, checked by a test, and a template.
+- `docs/onboarding.md` for a new developer's first day, `docs/tech-debt.md` with the known
+  shortcuts and their cost, issue forms for bugs, features and incidents with an estimate in sizes,
+  and sections in `CONTRIBUTING.md` on pull requests, the definition of done, releases and
+  incidents.
+- Dependabot: updates every Monday for the Python packages, the actions, the base images, the
+  local stack and the Terraform providers, only for releases at least a week old.
+- Tests of the repository's own rules: actions pinned to commits with their version beside them,
+  read-only default tokens, every deploy of a service taking its traffic, the ruleset requiring
+  exactly CI's jobs, the watchdog running after the data is due in winter and in summer, every
+  relative link and anchor in the docs resolving, and complete indexes of the records, runbooks
+  and postmortems.
+
+### Changed
+
+- The Dockerfile's base images are pinned by digest.
+- The `github_variables` output includes `GCP_WEB_URL`, for the watchdog.
+- `POSTGRES_PORT` is in `.env.example`, the README and `make help`, for a machine whose port 5432
+  is taken.
+- Decision records 6 to 8 state their date and status, like the others.
+- ARCHITECTURE's Operations section points to the runbooks.
+
+### Fixed
+
+- Every deploy now sends all of a service's traffic to its new revision. Cloud Run keeps a split
+  that a rollback pinned, so the next release used to deploy a revision that served nothing.
+- The documented way to make the app read a new secret version, a `gcloud run services update`
+  without any change, made no new revision; the secrets runbook forces one.
+- `/healthz` was documented as the cloud app's health check, but Cloud Run's front end answers
+  paths that end in z itself; from outside, the app's health is `/api/v1/health`.
+
 ## [0.6.0] - 2026-12-04
 
 ### Added

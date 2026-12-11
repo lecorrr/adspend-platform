@@ -1,8 +1,8 @@
-ARG PYTHON_IMAGE=python:3.13-slim-trixie
+# Base images by digest, so a release builds on what was tested; Dependabot proposes newer ones
+# weekly (.github/dependabot.yml).
+FROM ghcr.io/astral-sh/uv:0.13.10@sha256:a3ea1357342c1a4bf9a0c53a3deb1b55379aefa037338d8113d5771efa01774f AS uv
 
-FROM ghcr.io/astral-sh/uv:0.13.10 AS uv
-
-FROM ${PYTHON_IMAGE} AS build
+FROM python:3.13-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS build
 # The extras to install, separated by spaces; EXTRAS= leaves them all out. The fake platforms are
 # for local stacks and demos. The Cloud Run job adds the Google Cloud adapters and dbt, the app
 # its own extra:
@@ -27,7 +27,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     set -- && for extra in $EXTRAS; do set -- "$@" --extra "$extra"; done \
     && uv sync --locked --no-editable "$@"
 
-FROM ${PYTHON_IMAGE} AS runtime
+FROM python:3.13-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS runtime
 RUN groupadd --system --gid 10001 app \
     && useradd --system --uid 10001 --gid app --no-create-home --shell /usr/sbin/nologin app
 ENV PATH=/app/.venv/bin:$PATH \

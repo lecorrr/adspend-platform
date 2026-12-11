@@ -1,5 +1,7 @@
 # 8. Alerts to Telegram through n8n, from an outbox in the app
 
+Date: 2026-12-04. Status: accepted.
+
 ## Context
 
 The app opens a pacing alert when a client spends over or under its budget's pace, and resolves

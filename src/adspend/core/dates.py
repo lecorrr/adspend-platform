@@ -1,6 +1,6 @@
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 # The agency's calendar: what today means for the demo, the daily run, the reports and billing.
@@ -63,3 +63,17 @@ def local_today(now: datetime, timezone: str) -> date:
     if now.tzinfo is None:
         raise ValueError("now must be timezone-aware")
     return now.astimezone(ZoneInfo(timezone)).date()
+
+
+def expected_through(now: datetime, due: time, timezone: str) -> date:
+    """The newest day whose data should be in by `now`.
+
+    A daily run lands the days up to yesterday, and its data is due at `due` in the time zone:
+    from then on yesterday is expected, before then the day before it.
+    """
+    if due.tzinfo is not None:
+        raise ValueError("due is a time of day in the given time zone, without a zone of its own")
+    yesterday = local_today(now, timezone) - timedelta(days=1)
+    if now.astimezone(ZoneInfo(timezone)).time() >= due:
+        return yesterday
+    return yesterday - timedelta(days=1)

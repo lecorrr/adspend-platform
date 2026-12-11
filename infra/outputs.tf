@@ -1,5 +1,5 @@
 output "github_variables" {
-  description = "The deploy workflow's repository variables, as KEY=value lines for gh variable set --env-file."
+  description = "The deploy and watchdog workflows' repository variables, as KEY=value lines for gh variable set --env-file."
   value = join("\n", concat(
     [
       "GCP_PROJECT_ID=${var.project_id}",
@@ -12,6 +12,7 @@ output "github_variables" {
     var.web ? [
       "GCP_WEB_SERVICE=${google_cloud_run_v2_service.web[0].name}",
       "GCP_WEB_MIGRATE_JOB=${google_cloud_run_v2_job.web_migrate[0].name}",
+      "GCP_WEB_URL=${local.web_url}",
     ] : [],
     var.assistant ? [
       "GCP_MCP_SERVICE=${google_cloud_run_v2_service.mcp[0].name}",

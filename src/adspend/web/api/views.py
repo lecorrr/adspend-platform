@@ -1,5 +1,6 @@
-"""The API's endpoints: the clients, the budgets and the contract terms the jobs read, and the
-day's pacing the daily job sends. Each answers JSON, errors included: {"error": "..."}."""
+"""The API's endpoints: the clients, the budgets and the contract terms the jobs read, the day's
+pacing the daily job sends, and the health the watchdog reads. Each answers JSON, errors
+included: {"error": "..."}."""
 
 import json
 import logging
@@ -8,11 +9,15 @@ from datetime import date
 from decimal import Decimal
 from functools import wraps
 
+from django.conf import settings
+from django.db.models import Max
 from django.http import HttpRequest, JsonResponse
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 from pydantic import ValidationError
 
+from adspend import __version__
+from adspend.core.dates import AGENCY_TIMEZONE, expected_through
 from adspend.core.errors import ConfigError
 from adspend.core.pacing import parse_pacing_document
 from adspend.web.api.auth import Forbidden, Unauthenticated, VerifierUnavailable, caller
@@ -22,6 +27,7 @@ from adspend.web.api.documents import (
     clients_document,
 )
 from adspend.web.pacing.alerts import receive_pacing
+from adspend.web.pacing.models import PacingSnapshot
 
 log = logging.getLogger(__name__)
 
@@ -60,6 +66,32 @@ def api(method: str) -> Callable[[ApiView], ApiView]:
         return wrapper
 
     return decorate
+
+
+# It changes nothing, so the CSRF check has nothing to protect; exempt, another method gets the
+# API's JSON 405 rather than Django's CSRF page.
+@csrf_exempt
+def health(request: HttpRequest) -> JsonResponse:
+    """Whether the app answers, its database with it, and whether the daily run's pacing is as new
+    as it should be by now. Public, for the watchdog outside Google Cloud: it names the release
+    and two days, and nothing of any client."""
+    if request.method != "GET":
+        response = _error(405, "use GET")
+        response["Allow"] = "GET"
+        return response
+    through = PacingSnapshot.objects.aggregate(day=Max("through_day"))["day"]
+    expected = expected_through(timezone.now(), settings.ADSPEND_DATA_DUE, AGENCY_TIMEZONE)
+    fresh = through is not None and through >= expected
+    response = JsonResponse(
+        {
+            "status": "ok" if fresh else "stale",
+            "version": __version__,
+            "data_through": None if through is None else through.isoformat(),
+            "expected_through": expected.isoformat(),
+        }
+    )
+    response["Cache-Control"] = "no-store"
+    return response
 
 
 @api("GET")

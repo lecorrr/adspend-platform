@@ -1,0 +1,50 @@
+name: Bug
+description: Something does not work as it should.
+title: "Bug: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead. Paste messages as text.
+    validations:
+      required: true
+  - type: textarea
+    id: again
+    attributes:
+      label: How to see it again
+      placeholder: |
+        1. make demo
+        2. ...
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where
+      options:
+        - The daily run
+        - The app
+        - The assistant
+        - Billing in ERPNext
+        - Alerts
+        - The deploy or the infrastructure
+        - Somewhere else
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: "`adspend --version`, or the version the app's /api/v1/health names."
+  - type: dropdown
+    id: estimate
+    attributes:
+      label: Estimate
+      description: Set when the bug is triaged; docs/onboarding.md explains the sizes.
+      options:
+        - Not estimated yet
+        - "S: up to half a day"
+        - "M: up to two days"
+        - "L: up to a week"
+        - "XL: more than a week; split it first"
+      default: 0

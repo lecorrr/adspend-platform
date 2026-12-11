@@ -1,4 +1,5 @@
 import json
+import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -18,6 +19,7 @@ from django.core.asgi import get_asgi_application
 from django.db import connections
 from django.test import Client as Browser
 from django.test import override_settings
+from django.urls import URLPattern
 from google.auth import crypt
 from google.auth import jwt as google_jwt
 
@@ -30,6 +32,7 @@ from adspend.core.models import Budget
 from adspend.core.pacing import PacingStatus, pacing_document
 from adspend.core.platforms import Platform
 from adspend.web.api import auth
+from adspend.web.api import urls as api_urls
 from adspend.web.api.auth import Unauthenticated, VerifierUnavailable
 from adspend.web.clients.models import AdAccount, Client, MonthlyBudget
 from adspend.web.pacing.models import PacingAlert, PacingSnapshot
@@ -172,6 +175,33 @@ def test_each_endpoint_answers_one_method(method: str, path: str) -> None:
 
     assert answer.status_code == 405
     assert answer["Allow"] in ("GET", "PUT")
+
+
+# A new route is closed until it is added here on purpose; health tells nothing of any client.
+PUBLIC_ROUTES = {"api-health"}
+
+
+def test_the_public_routes_exist() -> None:
+    assert PUBLIC_ROUTES.issubset(route.name for route in api_urls.urlpatterns)
+
+
+@pytest.mark.parametrize(
+    "route",
+    [route for route in api_urls.urlpatterns if route.name not in PUBLIC_ROUTES],
+    ids=lambda route: str(route.name),
+)
+@pytest.mark.usefixtures("kvitka")
+def test_every_other_route_wants_a_caller_whatever_the_method(route: URLPattern) -> None:
+    path = "/api/v1/" + re.sub(r"<[^>]+>", "2026-12-02", str(route.pattern))
+    browser = Browser()
+
+    statuses = {
+        browser.get(path).status_code,
+        browser.put(path, data="{}", content_type="application/json").status_code,
+    }
+
+    # Its own method without a credential is 401; the other method is 405 either way.
+    assert statuses == {401, 405}, path
 
 
 # What it answers

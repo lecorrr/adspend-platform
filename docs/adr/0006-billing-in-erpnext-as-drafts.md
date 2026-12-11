@@ -1,5 +1,7 @@
 # 6. Monthly billing in ERPNext, as drafts from settled months
 
+Date: 2026-12-04. Status: accepted.
+
 ## Context
 
 The agency bills each client once a month. For some clients it buys the media on its own ad
