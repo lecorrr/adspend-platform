@@ -70,21 +70,28 @@ jobs:
             echo "WEB_DIGEST=$(docker inspect --format '{{index .RepoDigests 0}}' "$WEB_IMAGE")" >> "$GITHUB_ENV"
           fi
       # Before the app, whose assistant page calls it. gcloud waits for the new revision to start.
+      # A rollback pins the traffic to an older revision, and Cloud Run keeps a pinned split, so
+      # each deploy sends all of it to the new revision: docs/runbooks/rollback.md.
       - name: Deploy the warehouse's MCP server from the job's image
         if: vars.GCP_MCP_SERVICE != ''
         run: |
           gcloud run services update "$MCP_SERVICE" --image "$DIGEST" \
             --args=mcp,--http,--host=0.0.0.0 --project "$PROJECT" --region "$REGION"
+          gcloud run services update-traffic "$MCP_SERVICE" --to-latest \
+            --project "$PROJECT" --region "$REGION"
       # Before the new revision serves: its migrations add and never remove what the running one
       # uses, so the old code keeps working until the switch, and a rollback stays possible.
       # --wait runs the migration once; if it fails, so does this step, and the app is left as it was.
       - name: Migrate the app's database with the new image
         if: vars.GCP_WEB_SERVICE != ''
         run: gcloud run jobs update "$WEB_MIGRATE_JOB" --image "$WEB_DIGEST" --project "$PROJECT" --region "$REGION" --wait
-      # gcloud waits for the new revision to start and fails this step if it does not.
+      # gcloud waits for the new revision to start and fails this step if it does not; then the
+      # new revision takes all the traffic, even after a rollback pinned it to an older one.
       - name: Deploy the app
         if: vars.GCP_WEB_SERVICE != ''
-        run: gcloud run services update "$WEB_SERVICE" --image "$WEB_DIGEST" --project "$PROJECT" --region "$REGION"
+        run: |
+          gcloud run services update "$WEB_SERVICE" --image "$WEB_DIGEST" --project "$PROJECT" --region "$REGION"
+          gcloud run services update-traffic "$WEB_SERVICE" --to-latest --project "$PROJECT" --region "$REGION"
       # By digest, so the job runs exactly the image built here; --wait runs it once and fails
       # this step if the run fails.
       - name: Point the job at the image and run it once
