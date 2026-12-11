@@ -93,6 +93,7 @@ jobs:
             uv run adspend daily | tee "$RUNNER_TEMP/daily.txt"
           grep -q "landing ok, models ok, pacing ok" "$RUNNER_TEMP/daily.txt"
           grep -q "ok   pacing through .*: 3 clients sent to the app" "$RUNNER_TEMP/daily.txt"
+          python3 scripts/watchdog.py --url http://127.0.0.1:8000 --check-only --attempts 1
       - name: The app's log
         if: failure()
         run: cat "$RUNNER_TEMP/web.log"
