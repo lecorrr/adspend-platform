@@ -5,6 +5,23 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- `make tag` left the section's "Added", "Changed" and "Fixed" headings out of the tag, and so
+  out of the release notes: git drops a message's lines that start with "#" unless it is told to
+  keep the message as it is. Release tags cannot be changed, so v0.7.0's tag stays as it was, and
+  its release notes on GitHub were restored from this file.
+- Dependabot's update of the local stack failed on n8n: it cannot reach n8n's own registry,
+  docker.n8n.io, so compose takes the image from Docker Hub, where n8n publishes it too.
+- Dependabot proposed MariaDB 13.1 and Redis 8.0 for ERPNext, which runs the versions
+  frappe_docker does. It now leaves alone the majors decided outside this repository: Postgres's,
+  by Neon; ERPNext's, and its MariaDB's and Redis's, by frappe_docker; and Python's version, by
+  `.python-version`.
+- uv was pinned in the Dockerfile, which Dependabot updates, and in the workflows, which it does
+  not. A person now moves it in both at once, and a test fails while they differ.
+- This file did not link the 0.7.0 release, and its unreleased changes compared from 0.6.0; a test
+  now checks the links of every release.
+
 ## [0.7.0] - 2026-12-11
 
 The seventh and last milestone: the way the platform is changed and run, written down and
@@ -300,7 +317,8 @@ Google Cloud reports a stopped project the next morning.
 - A Docker image and a Compose stack, and CI with lint, import rules, strict types, tests,
   branch coverage, a dependency audit and a Docker run.
 
-[Unreleased]: https://github.com/lecorrr/adspend-platform/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/lecorrr/adspend-platform/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/lecorrr/adspend-platform/releases/tag/v0.7.0
 [0.6.0]: https://github.com/lecorrr/adspend-platform/releases/tag/v0.6.0
 [0.5.0]: https://github.com/lecorrr/adspend-platform/releases/tag/v0.5.0
 [0.4.0]: https://github.com/lecorrr/adspend-platform/releases/tag/v0.4.0

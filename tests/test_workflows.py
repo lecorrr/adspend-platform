@@ -1,6 +1,7 @@
 """The rules the GitHub workflows, rulesets and Dependabot keep, which no run on a branch would
 show: actions pinned to commits, read-only tokens by default, every deploy taking the traffic,
-the ruleset requiring exactly CI's jobs, and the watchdog running after the data is due."""
+the ruleset requiring exactly CI's jobs, the watchdog running after the data is due, one uv
+version, and images that Dependabot can reach and its exceptions name."""
 
 import json
 import re
@@ -17,6 +18,9 @@ from tests.support import ROOT
 
 WORKFLOWS = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
 KYIV = ZoneInfo("Europe/Kyiv")
+# The registries Dependabot's updates reach: Docker Hub, which an image without a host is
+# from, and GitHub's. n8n's own, docker.n8n.io, failed its first run.
+DEPENDABOT_REGISTRIES = {None, "ghcr.io"}
 
 
 def _load(path: Path) -> dict[Any, Any]:
@@ -34,6 +38,43 @@ def _triggers(workflow: dict[Any, Any]) -> dict[str, Any]:
 
 def _steps(workflow: dict[Any, Any]) -> list[dict[str, Any]]:
     return [step for job in workflow["jobs"].values() for step in job.get("steps", [])]
+
+
+def _dockerfile_images() -> list[str]:
+    """The images the Dockerfile starts from, without the stages it builds on."""
+    images, stages = [], set()
+    for line in (ROOT / "Dockerfile").read_text(encoding="utf-8").splitlines():
+        found = re.match(r"FROM\s+(\S+)(?:\s+AS\s+(\S+))?", line, re.IGNORECASE)
+        if found:
+            if found.group(1) not in stages:
+                images.append(found.group(1))
+            if found.group(2):
+                stages.add(found.group(2))
+    return images
+
+
+def _compose_images() -> list[str]:
+    """The images of the local stack, without the ones built here."""
+    services = _load(ROOT / "compose.yaml")["services"].values()
+    return [s["image"] for s in services if not s["image"].startswith("adspend-")]
+
+
+def _registry(image: str) -> str | None:
+    first, _, rest = image.partition("/")
+    return first if rest and ("." in first or ":" in first or first == "localhost") else None
+
+
+def _dependency(image: str) -> str:
+    """The image's name as Dependabot calls it: no registry, tag or digest."""
+    name = image.split("@", maxsplit=1)[0]
+    if _registry(name):
+        name = name.partition("/")[2]
+    return name.rsplit(":", 1)[0] if ":" in name.rsplit("/", 1)[-1] else name
+
+
+def _dependabot(ecosystem: str) -> dict[str, Any]:
+    updates = _load(ROOT / ".github/dependabot.yml")["updates"]
+    return next(update for update in updates if update["package-ecosystem"] == ecosystem)
 
 
 def test_there_are_workflows() -> None:
@@ -104,3 +145,37 @@ def test_the_watchdog_looks_after_the_data_is_due(day: date) -> None:
     assert in_kyiv.time() >= due
     # And early enough that the same morning's problem is reported the same morning.
     assert in_kyiv - in_kyiv.replace(hour=due.hour, minute=due.minute) < timedelta(hours=2)
+
+
+def test_the_workflows_install_the_uv_the_image_is_built_with() -> None:
+    (uv_image,) = [image for image in _dockerfile_images() if _dependency(image) == "astral-sh/uv"]
+    built_with = uv_image.split("@", maxsplit=1)[0].rsplit(":", 1)[1]
+    installed = [
+        step.get("with", {}).get("version")
+        for path in WORKFLOWS
+        for step in _steps(_load(path))
+        if step.get("uses", "").startswith("astral-sh/setup-uv@")
+    ]
+
+    assert installed
+    assert set(installed) == {built_with}, f"the Dockerfile has uv {built_with}"
+
+
+@pytest.mark.parametrize(
+    "images", [_dockerfile_images(), _compose_images()], ids=["Dockerfile", "compose.yaml"]
+)
+def test_every_image_comes_from_a_registry_dependabot_reaches(images: list[str]) -> None:
+    assert images
+    for image in images:
+        assert _registry(image) in DEPENDABOT_REGISTRIES, image
+
+
+@pytest.mark.parametrize(
+    ("ecosystem", "images"),
+    [("docker", _dockerfile_images()), ("docker-compose", _compose_images())],
+    ids=["Dockerfile", "compose.yaml"],
+)
+def test_dependabots_exceptions_name_images_it_updates(ecosystem: str, images: list[str]) -> None:
+    exceptions = {rule["dependency-name"] for rule in _dependabot(ecosystem).get("ignore", [])}
+
+    assert exceptions <= {_dependency(image) for image in images}

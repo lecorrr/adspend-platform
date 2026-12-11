@@ -125,8 +125,10 @@ services:
 
   # n8n, which posts the app's alerts to Telegram, on http://127.0.0.1:5678: its editor shows
   # each run. With the app: docker compose --profile app --profile alerts up --detach --wait
+  # From Docker Hub, where n8n GmbH publishes it as a verified publisher: Dependabot can reach
+  # Docker Hub, and not n8n's own registry, docker.n8n.io.
   n8n:
-    image: &n8n docker.n8n.io/n8nio/n8n:2.50.7
+    image: &n8n n8nio/n8n:2.50.7
     environment: &n8n-environment
       GENERIC_TIMEZONE: Europe/Kyiv
       TZ: Europe/Kyiv

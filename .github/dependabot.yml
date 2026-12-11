@@ -33,7 +33,10 @@ updates:
       actions:
         patterns: ["*"]
 
-  # The Dockerfile's base images, pinned by digest.
+  # The Dockerfile's base images, pinned by digest: a rebuilt image of the same tag still comes
+  # through. Python's version is the project's (.python-version), so the image does not move it
+  # alone. uv is pinned in the workflows too, so it moves by hand in both, and a test keeps them
+  # equal.
   - package-ecosystem: "docker"
     directory: "/"
     schedule:
@@ -46,8 +49,15 @@ updates:
     groups:
       base-images:
         patterns: ["*"]
+    ignore:
+      - dependency-name: "python"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "astral-sh/uv"
 
-  # The local stack: Postgres, n8n, ERPNext and their neighbours, by tag.
+  # The local stack: Postgres, n8n, ERPNext and their neighbours, by tag. A major version that
+  # something outside this repository decides is left alone: Postgres follows the one Neon runs,
+  # ERPNext moves to a new major as a project of its own, its MariaDB and Redis follow
+  # frappe_docker's, and Python follows the project.
   - package-ecosystem: "docker-compose"
     directory: "/"
     schedule:
@@ -57,6 +67,17 @@ updates:
       timezone: "Europe/Kyiv"
     cooldown:
       default-days: 7
+    ignore:
+      - dependency-name: "postgres"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "frappe/erpnext"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "mariadb"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "redis"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "python"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
 
   # The Terraform providers and their lock file.
   - package-ecosystem: "terraform"
