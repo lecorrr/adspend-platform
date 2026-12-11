@@ -87,6 +87,12 @@ def test_lists_are_comma_separated(monkeypatch: pytest.MonkeyPatch) -> None:
             "5",
             "ADSPEND_WEB_PROXIES: Input should be less than or equal to 3",
         ),
+        ("ADSPEND_WEB_DATA_DUE", "25:00", "ADSPEND_WEB_DATA_DUE: Input should be in a valid time"),
+        (
+            "ADSPEND_WEB_DATA_DUE",
+            "07:30+02:00",
+            "ADSPEND_WEB_DATA_DUE: .*give the time in Kyiv, such as 07:30, without a zone",
+        ),
     ],
 )
 def test_a_bad_setting_is_named(

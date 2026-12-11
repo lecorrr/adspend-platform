@@ -163,6 +163,7 @@ ADSPEND_API_CALLERS = frozenset(_web.api_callers)
 ADSPEND_API_TOKEN = _web.api_token.get_secret_value()
 ADSPEND_ASSISTANT = _web.assistant()
 ADSPEND_ALERTS = _web.alerts()
+ADSPEND_DATA_DUE = _web.data_due
 
 LOGGING = {
     "version": 1,
