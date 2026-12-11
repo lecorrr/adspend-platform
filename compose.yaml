@@ -129,7 +129,7 @@ services:
   # Docker Hub, and not n8n's own registry, docker.n8n.io. Every image is written out in full,
   # not through a YAML anchor, because Dependabot edits image lines as text.
   n8n:
-    image: n8nio/n8n:2.50.7
+    image: n8nio/n8n:3.5.3
     environment: &n8n-environment
       GENERIC_TIMEZONE: Europe/Kyiv
       TZ: Europe/Kyiv
@@ -166,7 +166,7 @@ services:
   # Stores the signing key and the Telegram bot in n8n and publishes the workflow with the chat
   # filled in, from .env, before n8n starts; on every start, so a changed value takes effect.
   n8n-setup:
-    image: n8nio/n8n:2.50.7
+    image: n8nio/n8n:3.5.3
     entrypoint: ["node", "/setup/setup.mjs"]
     environment:
       <<: *n8n-environment
