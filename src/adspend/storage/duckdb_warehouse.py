@@ -26,8 +26,8 @@ from adspend.core.warehouse import (
 from adspend.storage import warehouse_sql as sql
 from adspend.storage.warehouse_sql import Dialect, Statement
 
-# dbt's schema in the file it names analytics.duckdb.
-_DIALECT = Dialect(table=lambda name: f"analytics.analytics.{name}", param=lambda name: f"${name}")
+# dbt's models, in the main schema of the file it names analytics.duckdb.
+_DIALECT = Dialect(table=lambda name: f"analytics.main.{name}", param=lambda name: f"${name}")
 R = TypeVar("R", bound=WarehouseRow)
 
 type Record = dict[str, object]
@@ -87,7 +87,7 @@ class DuckDBWarehouse:
         evals' expectations. The file is opened read-only, so a query can only read."""
         try:
             with duckdb.connect(str(self._path), read_only=True) as db:
-                db.execute("SET search_path = 'analytics.analytics'")
+                db.execute("SET search_path = 'analytics.main'")
                 rows = db.execute(query).fetchall()
         except duckdb.Error as e:
             raise StorageError(f"DuckDB: {query!r} on {self._path} failed: {e}") from e

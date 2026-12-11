@@ -10,7 +10,9 @@ adspend:
         - path: "{{ env_var('ADSPEND_DATA_DIR', 'data') }}/landing.duckdb"
           alias: landing
           read_only: true
-      schema: analytics
+      # The models go in the file's main schema, as the landing file's tables do. DuckDB 2 finds
+      # a schema named like its file, analytics.analytics, ambiguous inside views.
+      schema: main
       threads: 4
     bigquery:
       type: bigquery

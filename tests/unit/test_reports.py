@@ -17,8 +17,7 @@ from tests.google_fakes import FakeBigQuery
 
 # client_pacing as dbt builds it on DuckDB, where the divisions come out as doubles.
 _DUCKDB_PACING = """
-CREATE SCHEMA analytics;
-CREATE TABLE analytics.analytics.client_pacing AS
+CREATE TABLE analytics.main.client_pacing AS
 SELECT * FROM (VALUES
     ('kvitka', DATE '2026-12-01', DATE '2026-12-02', 2::BIGINT, 31::BIGINT,
      650000.000000::DECIMAL(38, 6), 48043.05::DECIMAL(38, 2), 41935.48::DOUBLE, 1.146::DOUBLE,
@@ -124,8 +123,7 @@ def test_whole_numbers_become_amounts_in_kopecks() -> None:
 
 
 _DUCKDB_BILLING = """
-CREATE SCHEMA analytics;
-CREATE TABLE analytics.analytics.client_billing_months AS
+CREATE TABLE analytics.main.client_billing_months AS
 SELECT * FROM (VALUES
     ('kvitka', 'meta', DATE '2026-11-01', 80000.000000::DECIMAL(38, 6), DATE '2026-12-03'),
     ('kvitka', 'google_ads', DATE '2026-11-01', 123456.78::DECIMAL(38, 2), DATE '2026-12-03'),
@@ -164,8 +162,7 @@ def test_a_month_without_spend_still_says_how_far_the_data_reaches(tmp_path: Pat
 
 def test_an_empty_model_reaches_no_day(tmp_path: Path) -> None:
     empty = """
-    CREATE SCHEMA analytics;
-    CREATE TABLE analytics.analytics.client_billing_months (
+    CREATE TABLE analytics.main.client_billing_months (
         client_id VARCHAR, platform VARCHAR, month DATE, spend_uah DECIMAL(38, 2), through_day DATE
     )
     """

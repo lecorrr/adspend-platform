@@ -5,6 +5,14 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- DuckDB 2.0, from 1.5, for the local warehouse, CI and the evals. dbt's models move from
+  `analytics.analytics` to the file's main schema, `analytics.main`, as the landing file's tables
+  are in `landing.main`: DuckDB 2 finds a schema named like its file ambiguous inside views, and
+  dbt could not build the warehouse. A warehouse built before keeps its old copy in
+  `analytics.analytics`; delete `data/analytics.duckdb`, and `make transform` builds it again.
+
 ### Fixed
 
 - `make tag` left the section's "Added", "Changed" and "Fixed" headings out of the tag, and so

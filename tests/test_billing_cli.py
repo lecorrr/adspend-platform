@@ -17,8 +17,7 @@ ERPNEXT = "https://erp.test"
 APP = "https://app.test"
 # client_billing_months as dbt builds it, through 3 December: November has settled.
 _BILLING_TABLE = """
-CREATE SCHEMA analytics;
-CREATE TABLE analytics.analytics.client_billing_months AS
+CREATE TABLE analytics.main.client_billing_months AS
 SELECT * FROM (VALUES
     ('kvitka', 'google_ads', DATE '2026-11-01', 315801.51::DECIMAL(38, 2), DATE '{through}'),
     ('kvitka', 'meta', DATE '2026-11-01', 214858.78::DECIMAL(38, 2), DATE '{through}'),

@@ -639,8 +639,7 @@ KVITKA_BUDGET = {
 }
 RECEIPT = {"clients": 1, "unknown_clients": [], "alerts": {"opened": 1, "resolved": 0, "open": 1}}
 _PACING_TABLE = """
-CREATE SCHEMA analytics;
-CREATE TABLE analytics.analytics.client_pacing AS
+CREATE TABLE analytics.main.client_pacing AS
 SELECT 'kvitka' AS client_id, DATE '{month}' AS month, DATE '{day}' AS through_day,
     {elapsed}::BIGINT AS days_elapsed, {days}::BIGINT AS days_in_month,
     650000.000000::DECIMAL(38, 6) AS budget_uah, 25000.50::DECIMAL(38, 2) AS spend_to_date_uah,
