@@ -1,5 +1,7 @@
 # 7. An assistant that reads the warehouse through MCP, measured by evals
 
+Date: 2026-12-04. Status: accepted.
+
 ## Context
 
 Account managers ask the same kinds of questions every week: how much a client spent last
