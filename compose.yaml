@@ -347,14 +347,14 @@ services:
     profiles: [erpnext]
 
   erpnext-redis-cache:
-    image: redis:6.2-alpine
+    image: redis:8.0-alpine
     security_opt: ["no-new-privileges:true"]
     logging: *logging
     restart: unless-stopped
     profiles: [erpnext]
 
   erpnext-redis-queue:
-    image: redis:6.2-alpine
+    image: redis:8.0-alpine
     volumes:
       - erpnext-redis-queue:/data
     security_opt: ["no-new-privileges:true"]
