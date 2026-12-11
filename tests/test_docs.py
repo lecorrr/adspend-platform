@@ -1,6 +1,7 @@
 """The documentation keeps up with itself: every relative link and anchor resolves, the indexes of
-decision records, runbooks and postmortems are complete, and the places that name a runbook, the
-watchdog's issue and the incident form, name ones that exist."""
+decision records, runbooks and postmortems are complete, the places that name a runbook, the
+watchdog's issue and the incident form, name ones that exist, and the changelog links every
+release."""
 
 import re
 from pathlib import Path
@@ -122,3 +123,15 @@ def test_the_incident_form_offers_every_runbook_for_an_incident() -> None:
 
     # The cost review is a routine, not something to start an incident from.
     assert options == _names(RUNBOOKS, "cost-review")
+
+
+def test_the_changelog_links_every_release() -> None:
+    changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    versions = re.findall(r"^## \[(\d+\.\d+\.\d+)\]", changelog, re.MULTILINE)
+    links = dict(re.findall(r"^\[([^\]]+)\]: (\S+)$", changelog, re.MULTILINE))
+    repository = "https://github.com/lecorrr/adspend-platform"
+
+    assert versions
+    assert links.get("Unreleased") == f"{repository}/compare/v{versions[0]}...HEAD"
+    for version in versions:
+        assert links.get(version) == f"{repository}/releases/tag/v{version}", version

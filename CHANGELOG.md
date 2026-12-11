@@ -19,6 +19,8 @@ uses [semantic versioning](https://semver.org/).
   `.python-version`.
 - uv was pinned in the Dockerfile, which Dependabot updates, and in the workflows, which it does
   not. A person now moves it in both at once, and a test fails while they differ.
+- This file did not link the 0.7.0 release, and its unreleased changes compared from 0.6.0; a test
+  now checks the links of every release.
 
 ## [0.7.0] - 2026-12-11
 
@@ -315,7 +317,8 @@ Google Cloud reports a stopped project the next morning.
 - A Docker image and a Compose stack, and CI with lint, import rules, strict types, tests,
   branch coverage, a dependency audit and a Docker run.
 
-[Unreleased]: https://github.com/lecorrr/adspend-platform/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/lecorrr/adspend-platform/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/lecorrr/adspend-platform/releases/tag/v0.7.0
 [0.6.0]: https://github.com/lecorrr/adspend-platform/releases/tag/v0.6.0
 [0.5.0]: https://github.com/lecorrr/adspend-platform/releases/tag/v0.5.0
 [0.4.0]: https://github.com/lecorrr/adspend-platform/releases/tag/v0.4.0
