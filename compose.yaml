@@ -126,9 +126,10 @@ services:
   # n8n, which posts the app's alerts to Telegram, on http://127.0.0.1:5678: its editor shows
   # each run. With the app: docker compose --profile app --profile alerts up --detach --wait
   # From Docker Hub, where n8n GmbH publishes it as a verified publisher: Dependabot can reach
-  # Docker Hub, and not n8n's own registry, docker.n8n.io.
+  # Docker Hub, and not n8n's own registry, docker.n8n.io. Every image is written out in full,
+  # not through a YAML anchor, because Dependabot edits image lines as text.
   n8n:
-    image: &n8n n8nio/n8n:2.50.7
+    image: n8nio/n8n:2.50.7
     environment: &n8n-environment
       GENERIC_TIMEZONE: Europe/Kyiv
       TZ: Europe/Kyiv
@@ -165,7 +166,7 @@ services:
   # Stores the signing key and the Telegram bot in n8n and publishes the workflow with the chat
   # filled in, from .env, before n8n starts; on every start, so a changed value takes effect.
   n8n-setup:
-    image: *n8n
+    image: n8nio/n8n:2.50.7
     entrypoint: ["node", "/setup/setup.mjs"]
     environment:
       <<: *n8n-environment
@@ -222,7 +223,7 @@ services:
   # tests in CI, on http://127.0.0.1:8080. Its site is "frontend"; Administrator's password is
   # ERPNEXT_ADMIN_PASSWORD, "admin" unless set, and scripts/erpnext_dev_site.py sets it up.
   erpnext:
-    image: &erpnext frappe/erpnext:v16.62.0
+    image: frappe/erpnext:v16.62.0
     command: ["nginx-entrypoint.sh"]
     environment:
       BACKEND: erpnext-backend:8000
@@ -255,7 +256,7 @@ services:
     profiles: [erpnext]
 
   erpnext-backend:
-    image: *erpnext
+    image: frappe/erpnext:v16.62.0
     volumes:
       - erpnext-sites:/home/frappe/frappe-bench/sites
     depends_on:
@@ -266,7 +267,7 @@ services:
     profiles: [erpnext]
 
   erpnext-websocket:
-    image: *erpnext
+    image: frappe/erpnext:v16.62.0
     command: ["node", "/home/frappe/frappe-bench/apps/frappe/socketio.js"]
     environment:
       FRAPPE_REDIS_CACHE: redis://erpnext-redis-cache:6379
@@ -282,7 +283,7 @@ services:
 
   # Writes where the database and Redis are into the sites' common configuration.
   erpnext-configurator:
-    image: *erpnext
+    image: frappe/erpnext:v16.62.0
     entrypoint: ["bash", "-c"]
     command:
       - >
@@ -300,7 +301,7 @@ services:
 
   # Creates the site with ERPNext installed, once: a few minutes on the first start.
   erpnext-site:
-    image: *erpnext
+    image: frappe/erpnext:v16.62.0
     entrypoint: ["bash", "-c"]
     command:
       - >

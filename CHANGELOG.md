@@ -21,6 +21,9 @@ uses [semantic versioning](https://semver.org/).
   not. A person now moves it in both at once, and a test fails while they differ.
 - This file did not link the 0.7.0 release, and its unreleased changes compared from 0.6.0; a test
   now checks the links of every release.
+- Dependabot still could not update n8n: it edits image lines as text, and compose.yaml named n8n
+  and ERPNext through YAML anchors. Each image is now written out in full wherever it is used, and
+  tests check that, and that every image has one version.
 
 ## [0.7.0] - 2026-12-11
 
