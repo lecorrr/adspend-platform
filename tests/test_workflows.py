@@ -1,7 +1,7 @@
 """The rules the GitHub workflows, rulesets and Dependabot keep, which no run on a branch would
 show: actions pinned to commits, read-only tokens by default, every deploy taking the traffic,
 the ruleset requiring exactly CI's jobs, the watchdog running after the data is due, one uv
-version, and images that Dependabot can reach and its exceptions name."""
+version, and images that Dependabot can reach, edit and its exceptions name."""
 
 import json
 import re
@@ -179,3 +179,22 @@ def test_dependabots_exceptions_name_images_it_updates(ecosystem: str, images: l
     exceptions = {rule["dependency-name"] for rule in _dependabot(ecosystem).get("ignore", [])}
 
     assert exceptions <= {_dependency(image) for image in images}
+
+
+def test_every_image_line_of_the_local_stack_names_the_image_in_full() -> None:
+    # Dependabot edits an image line as text, and cannot follow a YAML anchor or alias there.
+    lines = (ROOT / "compose.yaml").read_text(encoding="utf-8").splitlines()
+    images = [
+        line.split("image:", 1)[1].strip() for line in lines if line.strip().startswith("image:")
+    ]
+
+    assert images
+    assert [image for image in images if image.startswith(("&", "*"))] == []
+
+
+def test_each_image_of_the_local_stack_has_one_version() -> None:
+    versions: dict[str, set[str]] = {}
+    for image in _compose_images():
+        versions.setdefault(_dependency(image), set()).add(image)
+
+    assert {name: tags for name, tags in versions.items() if len(tags) > 1} == {}

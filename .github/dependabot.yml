@@ -57,7 +57,8 @@ updates:
   # The local stack: Postgres, n8n, ERPNext and their neighbours, by tag. A major version that
   # something outside this repository decides is left alone: Postgres follows the one Neon runs,
   # ERPNext moves to a new major as a project of its own, its MariaDB and Redis follow
-  # frappe_docker's, and Python follows the project.
+  # frappe_docker's, and Python follows the project. Dependabot edits image lines as text, so
+  # compose.yaml writes each image out in full wherever it is used, never through a YAML anchor.
   - package-ecosystem: "docker-compose"
     directory: "/"
     schedule:
