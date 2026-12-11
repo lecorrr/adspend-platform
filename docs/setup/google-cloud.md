@@ -231,14 +231,15 @@ the service, the migration job and the deploy account's rights on both. The serv
 two secrets when it starts, which is why they come first. Until the next deploy it shows
 Google's sample page.
 
-The deploy workflow needs the two new variables:
+The deploy workflow needs the new variables, and the watchdog the app's address:
 
 ```sh
 terraform -chdir=infra output -raw github_variables | gh variable set --env-file - --repo lecorrr/adspend-platform
 ```
 
 From now on a release builds both images, runs the migrations with the new one, deploys the app
-and then runs the daily job. If the release tag was pushed before these variables existed, run
+and then runs the daily job, and every morning the watchdog checks the app
+([docs/runbooks](../runbooks/README.md#the-watchdog)). If the release tag was pushed before these variables existed, run
 the deploy again:
 
 ```sh
@@ -328,9 +329,16 @@ gcloud secrets versions destroy 1 --secret=adspend-settings
 
 ## Failure e-mails
 
-A run that fails shows as failed in the Cloud Run console. To be e-mailed as well, set
-`alert_email` in `infra/terraform.tfvars` and apply: Cloud Monitoring charges about $0.10 a month
-for the alert, which is why it is off by default.
+A run that fails shows as failed in the Cloud Run console. The watchdog
+([docs/runbooks](../runbooks/README.md#the-watchdog)) checks every morning from GitHub, for free,
+that the app answers and yesterday's data reached it, and opens an incident issue when not; it
+needs the repository variable `GCP_WEB_URL`, which the `github_variables` output sets once
+`web = true`. It also sees a project that has stopped altogether, as on
+[10 December](../postmortems/2026-12-10-billing-account-suspended.md).
+
+Cloud Monitoring can e-mail as well when a task attempt of the job fails: set `alert_email` in
+`infra/terraform.tfvars` and apply. Google charges about $0.10 a month for the alert, which is
+why it is off by default, and it misses a run that never starts a task.
 
 ## What it costs
 

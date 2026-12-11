@@ -37,7 +37,7 @@ help:
 	@echo "demo       land 120 days of synthetic data in process, build the models, show pacing"
 	@echo "transform  build and test the dbt models on ADSPEND_WAREHOUSE (AS_OF=YYYY-MM-DD optional)"
 	@echo "up, down   the same in Docker: the fake platforms and a data volume"
-	@echo "db         Postgres 18 in Docker on 127.0.0.1:5432, for the app and its tests"
+	@echo "db         Postgres 18 in Docker on 127.0.0.1:5432 (POSTGRES_PORT in .env), for the app's tests"
 	@echo "web        the app on http://127.0.0.1:8000 with the demo clients (needs make db)"
 	@echo "web-up     the app in its own image, with Postgres and the migration, in Docker"
 	@echo "erpnext-up ERPNext v16 in Docker on 127.0.0.1:8080, set up with an administrator's key"

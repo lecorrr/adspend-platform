@@ -26,11 +26,11 @@
 | `adspend.web.clients` | Clients with their contracts, ad accounts and monthly budgets, checked by the core's rules and by database constraints; the roles and who may manage which client. |
 | `adspend.web.pacing` | The daily pacing snapshots and the alerts, the rules that open, resolve and acknowledge them, the notices of their changes and the relay that delivers the notices to n8n. |
 | `adspend.web.assistant` | The assistant's conversations: each question with its answer and trace, the daily limits, and the service that asks Gemini through the MCP server. |
-| `adspend.web.api` | The job's API: the clients, budgets and contract terms out, a day's pacing in, and who may call it. |
+| `adspend.web.api` | The job's API: the clients, budgets and contract terms out, a day's pacing in, and who may call it; and the public health the watchdog reads. |
 | `adspend.web.pages` | The signed-in pages: the dashboard, the alerts, the clients, the budget form and the assistant. |
 | `evals/` | The eval set, 53 questions with what a good answer does, and the accounts of the eval warehouse's clients. |
 | `n8n/` | The workflow that posts alert notices to Telegram, and the script that sets it up in n8n. |
-| `scripts/` | `erpnext_dev_site.py`, which readies a new local or CI ERPNext site: its setup wizard, fiscal years and an administrator's key; `fake_telegram.py` and `check_alerts.py`, for the alerts' end-to-end check. |
+| `scripts/` | `erpnext_dev_site.py`, which readies a new local or CI ERPNext site: its setup wizard, fiscal years and an administrator's key; `fake_telegram.py` and `check_alerts.py`, for the alerts' end-to-end check; `watchdog.py`, the morning check of the app that keeps its incident issue; `release.py`, behind `make tag`. |
 | `infra/` | Terraform for Google Cloud: the Cloud Run job and its schedule, the app's service and migration job, the MCP server, the datasets and the bucket, the secrets, the five service accounts, the GitHub identity provider and the budget. |
 
 import-linter enforces the layers on every check:
@@ -176,9 +176,12 @@ flowchart LR
 | `GET /api/v1/budgets` | | The active clients' budgets, in the budgets file's shape. |
 | `GET /api/v1/billing-terms` | | Every client with a fee, inactive ones included, with its contract terms. |
 | `PUT /api/v1/pacing/<YYYY-MM-DD>` | The pacing rows through that day | The clients stored, the ones the app does not know, and the alerts opened, resolved and still open. 400 for rows that break the core's rules, repeat a client or belong to another day. |
+| `GET /api/v1/health` | | Public: `status` (`ok`, or `stale` once yesterday's pacing is overdue), the release's `version`, `data_through`, the newest day with pacing, and `expected_through`. One query, never cached. |
 
-Every endpoint answers 401 without a credential the app can check, 403 for a caller that may
-not use the API, and 503 when Google's signing keys cannot be fetched, which the job retries.
+Every endpoint but `health` answers 401 without a credential the app can check, 403 for a caller
+that may not use the API, and 503 when Google's signing keys cannot be fetched, which the job
+retries. `test_api.py` keeps the list of public routes closed: a new route without a caller check
+fails the tests until it is added there on purpose.
 
 **Alerts.** A day's pacing replaces that day's snapshots. Then, only if no later day is stored,
 every active alert is compared with the client's new row: one that still holds is kept and
@@ -197,9 +200,9 @@ resolves itself.
 | Account managers | that, and set budgets and acknowledge alerts for the clients whose account manager they are |
 | Leads | that for every client, and add and change clients and ad accounts in the admin, which also needs staff status |
 
-Every page but the sign-in and `/healthz` needs a sign-in and a permission. Whether a user may
-change a given client is decided in one function, `can_manage`, that the views call, so a second
-way in cannot skip it.
+Every page but the sign-in, `/healthz` and `/api/v1/health` needs a sign-in and a permission.
+Whether a user may change a given client is decided in one function, `can_manage`, that the views
+call, so a second way in cannot skip it.
 
 **Data rules.** A client, an ad account or a budget is checked in its model's `clean()` by the
 core's pydantic models, the same rules the files pass, so the form shows the message: account
@@ -345,6 +348,7 @@ flowchart LR
 flowchart LR
     subgraph github [GitHub]
         tag[Release tag v*] --> workflow[Deploy workflow]
+        watchdog[Watchdog, every morning] -- incident issue --> issues[Issues]
     end
     subgraph gcp [Google Cloud project]
         wif[Workload Identity Federation]
@@ -368,6 +372,7 @@ flowchart LR
     wif -- new image: migrations --> migrate
     wif -- then the new revision --> web
     wif -- image by digest, one run --> job
+    watchdog -- GET /api/v1/health --> web
 ```
 
 | Identity | May | Granted on |
@@ -396,7 +401,12 @@ flowchart LR
 - A release deploys the MCP server first, then migrates: the deploy points the migration job at
   the new image and runs it, then deploys the app, whose new revision must start before traffic
   moves to it, then runs the daily job. A failed migration stops the release with the app
-  untouched.
+  untouched. Each service's new revision then takes all the traffic (`--to-latest`), because
+  Cloud Run keeps a split pinned by a rollback and would otherwise leave the new one idle.
+- The watchdog ([.github/workflows/watchdog.yml](.github/workflows/watchdog.yml)) runs on GitHub,
+  outside the project, with the workflow's own token, allowed to read the code and write issues.
+  It reads the app's public health each morning and keeps one incident issue open while the app
+  is down or its data late; it still sees a project that has stopped altogether.
 - The state is in a versioned bucket made by hand, and the provider is pinned by the committed
   lock file. CI runs `terraform fmt`, `validate` and checkov; the first apply happens on a real
   project.
@@ -448,6 +458,10 @@ flowchart LR
   a relay that retries, signed as a JWT, and n8n turns it into a Telegram message, so where
   messages go is changed in n8n. [ADR 8](docs/adr/0008-alerts-to-telegram-through-n8n.md) has the
   reasons.
+- **Pull requests, runbooks and a watchdog.** Every change goes through a pull request with green
+  checks, enforced by rulesets; failures have runbooks and incidents postmortems; a watchdog
+  outside Google Cloud reports a stopped project the next morning, for free.
+  [ADR 9](docs/adr/0009-pull-requests-runbooks-and-a-watchdog.md) has the reasons.
 
 ## Errors and retries
 
@@ -512,8 +526,8 @@ and the staff's sign-ins to the app.
   username from one address lock that pair out for 15 minutes; the address is taken from the
   right of `X-Forwarded-For`, past exactly the proxies configured, so a client cannot choose it.
   Sessions last 12 hours; cookies are HTTPS-only, and the CSRF cookie is not readable by scripts.
-- **The app's pages:** deny by default: every page but the sign-in and `/healthz` needs a
-  sign-in and a permission, and every change to a client's budgets or alerts passes `can_manage`. Budget changes are logged with
+- **The app's pages:** deny by default: every page but the sign-in, `/healthz` and
+  `/api/v1/health` needs a sign-in and a permission, and every change to a client's budgets or alerts passes `can_manage`. Budget changes are logged with
   their author. Forms are CSRF-protected, templates escape everything, and the responses carry
   a Content Security Policy without inline scripts, HSTS, `X-Frame-Options: DENY`,
   `X-Content-Type-Options: nosniff` and `Referrer-Policy: same-origin`. Debug pages are off unless a variable turns them on.
@@ -548,9 +562,18 @@ and the staff's sign-ins to the app.
   escaped in the message's HTML. The key and the bot's token live in `.env`, and n8n keeps them
   encrypted as credentials; the setup hands them over in a file only its owner can read, deleted
   at once. n8n publishes its editor on loopback only.
+- **The public health:** `/api/v1/health` answers anyone, for the watchdog: the release, two
+  dates and whether the data is in, nothing of any client, with one indexed query and no cache.
+  The watchdog checks the answer's shape before any of it goes into an issue.
+- **Changes and releases:** the ruleset on `main` takes nothing but a pull request whose seven
+  CI jobs, reported by GitHub Actions itself, passed on a branch level with `main`, and nobody
+  bypasses it; release tags `v*`, which deploy, cannot be moved or deleted. The watchdog's token
+  may read the code and write issues, nothing more, and every workflow's default token reads only.
 - **Supply chain:** dependencies install from `uv.lock`, the Terraform provider from its lock
-  file, CI actions are pinned to commit SHAs, `pip-audit` checks everything the images install,
-  and checkov checks the Terraform and the workflows on every push.
+  file, the base images by digest, CI actions are pinned to commit SHAs (a test keeps them so),
+  `pip-audit` checks everything the images install, and checkov checks the Terraform and the
+  workflows on every push. Dependabot proposes updates weekly, only for releases a week old, so a
+  poisoned release is usually pulled before it reaches a pull request.
 
 ## Extending
 
@@ -585,6 +608,9 @@ and the staff's sign-ins to the app.
 
 ## Operations
 
+What to do when something goes wrong is in the [runbooks](docs/runbooks/README.md), a page for
+each failure; these are the facts they build on.
+
 - Re-running a window is always safe. For a backfill, give `--since` and `--until`: Meta
   splits long windows itself and TikTok is asked in 30-day parts.
 - The archive layout is `data/raw/<platform>/<account>/<start>_<end>/<run id>.jsonl.gz`;
@@ -594,33 +620,29 @@ and the staff's sign-ins to the app.
 - `dbt source freshness` warns when nothing has landed for 26 hours and fails after 50.
 - Staging tables in BigQuery are named `_stage_<run id>_<account>` and expire after six hours
   if a run dies before dropping them.
-- In the cloud, each run's output is in the job's logs (Cloud Run, Jobs, `adspend-daily`).
-  `gcloud run jobs execute adspend-daily --region=us-central1 --wait` runs it now; a failed run
-  needs no repair, because the next one lands the same days again. With `alert_email` set, a
-  failed run sends an e-mail.
-- Rollback: run the deploy workflow on the previous tag, or point the job at the previous image,
-  which the registry keeps: `gcloud run jobs update adspend-daily --region=us-central1
-  --image=<registry>/adspend@<digest>`.
-- A new token: add a secret version and destroy the old one (docs/setup/google-cloud.md, Live
-  mode). The next run reads the latest version.
+- In the cloud, each run's output is in the job's logs (Cloud Run, Jobs, `adspend-daily`). A
+  failed run needs no repair, because the next one lands the same days again
+  ([daily-run-failed](docs/runbooks/daily-run-failed.md)). The watchdog notices a missed run the
+  next morning; with `alert_email` set, Cloud Monitoring also e-mails when a task attempt fails,
+  which misses a run that never starts one.
 - The app's logs are the service's (Cloud Run, Services, `adspend-web`), gunicorn's access log
-  included. `/healthz` answers without touching the database.
-- Rolling the app back: send the traffic to the previous revision, `gcloud run services
-  update-traffic adspend-web --region=us-central1 --to-revisions=<revision>=100`. Migrations are
-  not undone; they only added what the old revision ignores. The next release moves the traffic
-  to its own revision again.
+  included. `/healthz` answers without touching the database, for the local containers' checks;
+  Cloud Run's front end keeps paths that end in z for itself, so from outside the app's health is
+  `/api/v1/health`.
+- Rolling back the app, the MCP server or the job: [rollback](docs/runbooks/rollback.md).
+  Migrations are not undone; they only added what the old release ignores, and the next release
+  takes the traffic back with `--to-latest`.
+- Secrets: the job reads the latest version at each run; the app reads its secrets when an
+  instance starts, so a new version needs a new revision ([secrets](docs/runbooks/secrets.md)).
 - Billing a month: `adspend bill --dry-run` shows the statements, `adspend bill` writes the drafts.
   Running it again is safe. A month whose spend changed after its invoices were submitted shows
-  `differs` for them; the difference is settled in ERPNext.
+  `differs` for them; the difference is settled in ERPNext
+  ([erpnext-billing](docs/runbooks/erpnext-billing.md)).
 - A new billing key, if the old one may have leaked: `adspend erpnext setup --new-key` with the
   administrator's key; the old secret stops working at once.
-- A new database password or Django key: add a secret version, then deploy a new revision
-  (`gcloud run services update adspend-web --region=us-central1`) so instances read it. A new
-  Django key signs everyone out. A new Gemini key the same way.
 - The assistant's questions are in the admin, each with its trace; the MCP server's log is the
   service's (Cloud Run, Services, `adspend-mcp`). An eval run keeps its results and report under
   the data folder's `evals/`, and `--resume` carries on a stopped one.
 - The relay's log says each round's notices sent, to try again and given up, and the admin keeps
-  each notice's last error. After an outage longer than the eight tries, the given-up notices
-  can be sent again by clearing their state:
-  `uv run adspend-web shell -c "from django.utils import timezone; from adspend.web.pacing.models import AlertNotice; AlertNotice.objects.filter(gave_up_at__isnull=False).update(gave_up_at=None, attempts=0, next_attempt_at=timezone.now())"`.
+  each notice's last error; [alerts](docs/runbooks/alerts.md) has the command that sends given-up
+  notices again after a long outage.
