@@ -147,11 +147,14 @@ def repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return root
 
 
-def test_the_tag_is_annotated_with_the_section(repository: Path) -> None:
+def test_the_tag_is_annotated_with_the_whole_section(repository: Path) -> None:
     assert release.main([], root=repository) == 0
 
+    # Git drops lines that start with "#" from a message unless told not to, and the release
+    # notes would lose their "### Added" headings.
     message = _git(repository, "tag", "--list", "--format=%(contents)", "v0.7.0")
-    assert message.startswith("The seventh milestone: team standards, wrapped over two lines.")
+    assert message == release.unwrap(release.changelog_section(CHANGELOG, "0.7.0")).strip()
+    assert "### Added" in message
     assert _git(repository, "cat-file", "-t", "v0.7.0") == "tag"
 
 

@@ -135,7 +135,8 @@ def main(argv: Sequence[str] | None = None, root: Path = ROOT) -> int:
             print(f"{tag}, once main passes its checks:\n\n{message}")
             return 0
         check_main(root, args.remote, tag)
-        git(root, ["tag", "--annotate", tag, "--file", "-"], message)
+        # Verbatim: git's default cleanup drops lines that start with "#", the section's headings.
+        git(root, ["tag", "--annotate", "--cleanup=verbatim", tag, "--file", "-"], message)
     except ReleaseError as e:
         print(f"not tagged: {e}", file=sys.stderr)
         return 1

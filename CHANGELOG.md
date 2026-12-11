@@ -5,6 +5,13 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- `make tag` left the section's "Added", "Changed" and "Fixed" headings out of the tag, and so
+  out of the release notes: git drops a message's lines that start with "#" unless it is told to
+  keep the message as it is. Release tags cannot be changed, so v0.7.0's tag stays as it was, and
+  its release notes on GitHub were restored from this file.
+
 ## [0.7.0] - 2026-12-11
 
 The seventh and last milestone: the way the platform is changed and run, written down and
