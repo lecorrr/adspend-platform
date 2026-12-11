@@ -1,0 +1,106 @@
+"""The rules the GitHub workflows, rulesets and Dependabot keep, which no run on a branch would
+show: actions pinned to commits, read-only tokens by default, every deploy taking the traffic,
+the ruleset requiring exactly CI's jobs, and the watchdog running after the data is due."""
+
+import json
+import re
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import pytest
+import yaml
+
+from adspend.web.config import WebSettings
+from tests.support import ROOT
+
+WORKFLOWS = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
+KYIV = ZoneInfo("Europe/Kyiv")
+
+
+def _load(path: Path) -> dict[Any, Any]:
+    loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert isinstance(loaded, dict)
+    return loaded
+
+
+def _triggers(workflow: dict[Any, Any]) -> dict[str, Any]:
+    # YAML 1.1 reads the key `on` as true.
+    triggers = workflow.get("on", workflow.get(True))
+    assert isinstance(triggers, dict)
+    return triggers
+
+
+def _steps(workflow: dict[Any, Any]) -> list[dict[str, Any]]:
+    return [step for job in workflow["jobs"].values() for step in job.get("steps", [])]
+
+
+def test_there_are_workflows() -> None:
+    assert {path.name for path in WORKFLOWS} >= {"ci.yml", "deploy.yml", "watchdog.yml"}
+
+
+@pytest.mark.parametrize("path", WORKFLOWS, ids=lambda path: path.name)
+def test_every_action_is_pinned_to_a_commit_with_its_version_beside_it(path: Path) -> None:
+    uses = re.findall(r"uses:\s*(\S+)(.*)", path.read_text(encoding="utf-8"))
+
+    for action, comment in uses:
+        assert re.fullmatch(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}", action), action
+        assert re.fullmatch(r"\s*# v\d+(\.\d+)*", comment), f"{action}: no version comment"
+
+
+@pytest.mark.parametrize("path", WORKFLOWS, ids=lambda path: path.name)
+def test_the_token_reads_only_unless_a_job_asks_for_more(path: Path) -> None:
+    workflow = _load(path)
+
+    assert workflow["permissions"] == {"contents": "read"}
+    assert "pull_request_target" not in _triggers(workflow)
+
+
+def test_each_deploy_of_a_service_sends_it_all_the_traffic() -> None:
+    deploy = _load(ROOT / ".github/workflows/deploy.yml")
+    runs = [step["run"] for step in _steps(deploy) if "run" in step]
+    updated = [run for run in runs if "gcloud run services update " in run]
+
+    assert len(updated) == 2
+    for run in updated:
+        service = re.search(r'gcloud run services update "(\$\w+)"', run)
+        assert service is not None
+        assert f'gcloud run services update-traffic "{service.group(1)}" --to-latest' in run
+
+
+def test_main_requires_exactly_the_ci_jobs() -> None:
+    ruleset = json.loads((ROOT / ".github/rulesets/main.json").read_text(encoding="utf-8"))
+    checks = next(r for r in ruleset["rules"] if r["type"] == "required_status_checks")
+    required = {check["context"] for check in checks["parameters"]["required_status_checks"]}
+
+    assert required == set(_load(ROOT / ".github/workflows/ci.yml")["jobs"])
+    assert {
+        check["integration_id"] for check in checks["parameters"]["required_status_checks"]
+    } == {
+        15368  # GitHub Actions
+    }
+
+
+def test_ci_runs_on_every_pull_request() -> None:
+    triggers = _triggers(_load(ROOT / ".github/workflows/ci.yml"))
+
+    assert "pull_request" in triggers
+    assert triggers["pull_request"] is None  # no branch or path filter that could skip it
+
+
+@pytest.mark.parametrize(
+    "day",
+    [date(2026, 1, 15), date(2026, 7, 15)],
+    ids=["winter, UTC+2", "summer, UTC+3"],
+)
+def test_the_watchdog_looks_after_the_data_is_due(day: date) -> None:
+    (schedule,) = _triggers(_load(ROOT / ".github/workflows/watchdog.yml"))["schedule"]
+    minute, hour, *_ = schedule["cron"].split()
+    runs = datetime(day.year, day.month, day.day, int(hour), int(minute), tzinfo=ZoneInfo("UTC"))
+    due = WebSettings.model_fields["data_due"].default
+
+    in_kyiv = runs.astimezone(KYIV)
+    assert in_kyiv.time() >= due
+    # And early enough that the same morning's problem is reported the same morning.
+    assert in_kyiv - in_kyiv.replace(hour=due.hour, minute=due.minute) < timedelta(hours=2)

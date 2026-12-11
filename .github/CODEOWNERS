@@ -1,0 +1,9 @@
+# Who reviews what. Alone on the project, the owner reviews everything. With a second developer,
+# the ruleset for main (.github/rulesets/main.json) asks for one approval and a code owner's, and
+# the lines below name an owner per area: the infrastructure, the workflows and the app's access
+# rules are where a mistake costs the most.
+*                                @lecorrr
+/infra/                          @lecorrr
+/.github/                        @lecorrr
+/src/adspend/web/api/            @lecorrr
+/src/adspend/web/clients/        @lecorrr
