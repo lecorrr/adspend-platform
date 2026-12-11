@@ -1,0 +1,70 @@
+# Weekly update pull requests, through the same checks as any change (docs/review.md).
+# A release is taken only once it is a week old: poisoned releases are usually caught and
+# pulled within days, before they reach us. A major Python version comes in its own pull request.
+version: 2
+
+updates:
+  # uv.lock: the Python packages, minor and patch updates in one pull request a week.
+  - package-ecosystem: "uv"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "05:00"
+      timezone: "Europe/Kyiv"
+    cooldown:
+      default-days: 7
+    groups:
+      python:
+        update-types: ["minor", "patch"]
+    open-pull-requests-limit: 5
+
+  # The actions the workflows pin by commit; Dependabot moves the commit and its version comment.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "05:00"
+      timezone: "Europe/Kyiv"
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # The Dockerfile's base images, pinned by digest.
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "05:00"
+      timezone: "Europe/Kyiv"
+    cooldown:
+      default-days: 7
+    groups:
+      base-images:
+        patterns: ["*"]
+
+  # The local stack: Postgres, n8n, ERPNext and their neighbours, by tag.
+  - package-ecosystem: "docker-compose"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "05:00"
+      timezone: "Europe/Kyiv"
+    cooldown:
+      default-days: 7
+
+  # The Terraform providers and their lock file.
+  - package-ecosystem: "terraform"
+    directory: "/infra"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "05:00"
+      timezone: "Europe/Kyiv"
+    cooldown:
+      default-days: 7
