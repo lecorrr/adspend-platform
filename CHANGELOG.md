@@ -11,6 +11,14 @@ uses [semantic versioning](https://semver.org/).
   out of the release notes: git drops a message's lines that start with "#" unless it is told to
   keep the message as it is. Release tags cannot be changed, so v0.7.0's tag stays as it was, and
   its release notes on GitHub were restored from this file.
+- Dependabot's update of the local stack failed on n8n: it cannot reach n8n's own registry,
+  docker.n8n.io, so compose takes the image from Docker Hub, where n8n publishes it too.
+- Dependabot proposed MariaDB 13.1 and Redis 8.0 for ERPNext, which runs the versions
+  frappe_docker does. It now leaves alone the majors decided outside this repository: Postgres's,
+  by Neon; ERPNext's, and its MariaDB's and Redis's, by frappe_docker; and Python's version, by
+  `.python-version`.
+- uv was pinned in the Dockerfile, which Dependabot updates, and in the workflows, which it does
+  not. A person now moves it in both at once, and a test fails while they differ.
 
 ## [0.7.0] - 2026-12-11
 

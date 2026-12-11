@@ -75,3 +75,9 @@ Dependabot opens them weekly, for releases at least a week old. Read the depende
 notes for anything that changes behaviour, check that CI is green, and merge. A major version
 gets its own pull request and a look at the migration guide; one that needs code changes is
 taken over by a person.
+
+Some versions are decided outside this repository, so Dependabot leaves them alone
+([.github/dependabot.yml](../.github/dependabot.yml)): Postgres's major follows Neon, ERPNext's
+major is a project of its own, its MariaDB and Redis follow frappe_docker, and Python's version
+follows `.python-version`. uv is pinned in the Dockerfile and in the workflows, so a person moves
+it in both at once; a test fails while they differ.
