@@ -1,0 +1,44 @@
+name: Incident
+description: Something is broken for the people who use it, now.
+title: "Incident: "
+labels: ["incident"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Restore the service first, from the runbook for what you see:
+        https://github.com/lecorrr/adspend-platform/blob/main/docs/runbooks/README.md
+        The watchdog opens these itself every morning; this form is for what a person finds.
+  - type: textarea
+    id: see
+    attributes:
+      label: What you see
+      description: The message, the page or the failed run, as text, with where you saw it.
+    validations:
+      required: true
+  - type: input
+    id: since
+    attributes:
+      label: Since when
+      description: With the time zone, such as "11 Dec, 06:17 Kyiv".
+  - type: dropdown
+    id: runbook
+    attributes:
+      label: The runbook you started from
+      options:
+        - daily-run-failed
+        - app-down
+        - billing-blocked
+        - deploy-failed
+        - migration-failed
+        - rollback
+        - secrets
+        - alerts
+        - assistant
+        - erpnext-billing
+        - none fits; this needs a new one
+  - type: textarea
+    id: log
+    attributes:
+      label: What was checked and done
+      description: One line each, with times, as you go. Others read this to help.

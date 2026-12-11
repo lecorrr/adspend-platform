@@ -1,0 +1,47 @@
+name: Feature
+description: Something new, or a change to how something works.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: why
+    attributes:
+      label: Who needs it, and why
+      description: The problem as the people who have it would describe it, not the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      description: What someone can check when it is finished, one line each.
+      placeholder: |
+        - An account manager sees ...
+        - The daily run ...
+    validations:
+      required: true
+  - type: textarea
+    id: not
+    attributes:
+      label: Not part of it
+      description: What it will not do, so the estimate holds.
+  - type: checkboxes
+    id: needs
+    attributes:
+      label: It needs
+      options:
+        - label: a decision record (a choice that is expensive to reverse)
+        - label: a migration
+        - label: a new secret or setting
+        - label: a runbook, or a line in one
+  - type: dropdown
+    id: estimate
+    attributes:
+      label: Estimate
+      description: docs/onboarding.md explains the sizes.
+      options:
+        - Not estimated yet
+        - "S: up to half a day"
+        - "M: up to two days"
+        - "L: up to a week"
+        - "XL: more than a week; split it first"
+      default: 0

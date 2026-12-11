@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Runbooks
+    url: https://github.com/lecorrr/adspend-platform/blob/main/docs/runbooks/README.md
+    about: What to do when something breaks, before opening an issue about it.
