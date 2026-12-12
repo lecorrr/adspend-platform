@@ -392,7 +392,7 @@ def test_a_campaign_limit_outside_the_range_never_reaches_sql() -> None:
 
 def _mart(path: Path, sql: str) -> Decimal:
     with duckdb.connect(str(path), read_only=True) as db:
-        db.execute("SET search_path = 'analytics.analytics'")
+        db.execute("SET search_path = 'analytics.main'")
         (value,) = db.execute(sql).fetchone() or (None,)
     assert isinstance(value, Decimal)
     return value

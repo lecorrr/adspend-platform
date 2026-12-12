@@ -22,13 +22,13 @@ PACING_COLUMNS = (
     "projected_spend_uah",
     "status",
 )
-# dbt's schema in the file it names analytics.duckdb. Constant names only: nothing from outside
-# goes into this statement.
+# dbt's models, in the main schema of the file it names analytics.duckdb. Constant names only:
+# nothing from outside goes into this statement.
 _PACING = (
     f"SELECT {', '.join(PACING_COLUMNS)} "  # noqa: S608
-    "FROM analytics.analytics.client_pacing ORDER BY client_id"
+    "FROM analytics.main.client_pacing ORDER BY client_id"
 )
-_BILLING = "analytics.analytics.client_billing_months"
+_BILLING = "analytics.main.client_billing_months"
 _THROUGH = f"SELECT max(through_day) FROM {_BILLING}"  # noqa: S608
 _MONTH = (
     f"SELECT client_id, platform, spend_uah FROM {_BILLING} "  # noqa: S608
