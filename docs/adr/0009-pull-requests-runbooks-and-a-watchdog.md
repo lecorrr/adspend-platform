@@ -59,6 +59,7 @@ ARCHITECTURE's Operations list and people's heads.
   `tests/web/test_api.py` keeps the list of public routes closed.
 - The data is due at 07:30 in Kyiv (`ADSPEND_WEB_DATA_DUE`); a later schedule in `infra/` needs a
   later due time too. The watchdog runs at 05:47 UTC, 07:47 in Kyiv in winter and 08:47 in summer,
-  so a problem that starts after it waits for the next morning or for a person.
+  so a problem that starts after it waits for the next morning or for a person. Since 12 December
+  it runs again two hours later, because GitHub may start a scheduled run late or drop it.
 - GitHub stops scheduled workflows in a public repository after 60 days without activity; the
   [tech debt register](../tech-debt.md) tracks it and the runbooks say how to turn it back on.

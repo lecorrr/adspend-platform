@@ -7,6 +7,10 @@ uses [semantic versioning](https://semver.org/).
 
 ### Changed
 
+- The watchdog runs again two hours after its morning check, because GitHub may start a scheduled
+  run late or drop it when it is busy: its first scheduled run, on 12 December, was more than 40
+  minutes late. A second run that finds the same problem comments on the same incident, and one
+  that finds the app healthy again closes it.
 - DuckDB 2.0, from 1.5, for the local warehouse, CI and the evals. dbt's models move from
   `analytics.analytics` to the file's main schema, `analytics.main`, as the landing file's tables
   are in `landing.main`: DuckDB 2 finds a schema named like its file ambiguous inside views, and

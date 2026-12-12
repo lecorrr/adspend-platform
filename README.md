@@ -478,10 +478,10 @@ notes; pushing the tag deploys.
 | What went wrong before, and what changed since | [docs/postmortems](docs/postmortems/README.md) |
 | What is known to be not right yet | [docs/tech-debt.md](docs/tech-debt.md) |
 
-Every morning at 05:47 UTC a GitHub workflow, outside Google Cloud, asks the app's
-`/api/v1/health` whether it answers and whether yesterday's data is in. When not, the workflow
-fails, so GitHub e-mails its owner, and it opens an incident issue that links the runbook to start
-from; the first healthy morning closes it. Dependabot proposes updates every Monday for the Python
+Every morning at 05:47 UTC, and again two hours later, a GitHub workflow outside Google Cloud asks
+the app's `/api/v1/health` whether it answers and whether yesterday's data is in. When not, the
+workflow fails, so GitHub e-mails its owner, and it opens an incident issue that links the runbook
+to start from; the first healthy run closes it. Dependabot proposes updates every Monday for the Python
 packages, the actions, the base images, the local stack and the Terraform providers, taking only
 releases at least a week old; the base images are pinned by digest.
 

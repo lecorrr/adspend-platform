@@ -130,21 +130,38 @@ def test_ci_runs_on_every_pull_request() -> None:
     assert triggers["pull_request"] is None  # no branch or path filter that could skip it
 
 
+def _watchdog_runs(day: date) -> list[datetime]:
+    """When the watchdog runs on a day, in Kyiv."""
+    schedules = _triggers(_load(ROOT / ".github/workflows/watchdog.yml"))["schedule"]
+    runs = []
+    for schedule in schedules:
+        minute, hour, *_ = schedule["cron"].split()
+        utc = datetime(day.year, day.month, day.day, int(hour), int(minute), tzinfo=ZoneInfo("UTC"))
+        runs.append(utc.astimezone(KYIV))
+    return sorted(runs)
+
+
 @pytest.mark.parametrize(
     "day",
     [date(2026, 1, 15), date(2026, 7, 15)],
     ids=["winter, UTC+2", "summer, UTC+3"],
 )
 def test_the_watchdog_looks_after_the_data_is_due(day: date) -> None:
-    (schedule,) = _triggers(_load(ROOT / ".github/workflows/watchdog.yml"))["schedule"]
-    minute, hour, *_ = schedule["cron"].split()
-    runs = datetime(day.year, day.month, day.day, int(hour), int(minute), tzinfo=ZoneInfo("UTC"))
+    first, *_ = runs = _watchdog_runs(day)
     due = WebSettings.model_fields["data_due"].default
 
-    in_kyiv = runs.astimezone(KYIV)
-    assert in_kyiv.time() >= due
+    assert all(run.time() >= due for run in runs)
     # And early enough that the same morning's problem is reported the same morning.
-    assert in_kyiv - in_kyiv.replace(hour=due.hour, minute=due.minute) < timedelta(hours=2)
+    assert first - first.replace(hour=due.hour, minute=due.minute) < timedelta(hours=2)
+
+
+def test_the_watchdog_runs_again_later_in_the_morning() -> None:
+    # GitHub may start a scheduled run late, or drop it when it is busy, so one run a morning
+    # can leave a day unwatched.
+    first, *later = _watchdog_runs(date(2026, 1, 15))
+
+    assert later
+    assert later[0] - first >= timedelta(hours=1)
 
 
 def test_the_workflows_install_the_uv_the_image_is_built_with() -> None:
