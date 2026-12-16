@@ -29,6 +29,7 @@ export APP_URL="$(terraform -chdir=infra output -raw web_url)"
 | The Deploy workflow failed | [deploy-failed](deploy-failed.md) |
 | The deploy failed at "Migrate the app's database" | [migration-failed](migration-failed.md) |
 | A release misbehaves and has to go back | [rollback](rollback.md) |
+| Data in the app was deleted or changed by mistake, or the quarter's restore drill is due | [restore](restore.md) |
 | A token, key or password may have leaked, or expires | [secrets](secrets.md) |
 | Alerts do not reach Telegram | [alerts](alerts.md) |
 | The assistant does not answer | [assistant](assistant.md) |
