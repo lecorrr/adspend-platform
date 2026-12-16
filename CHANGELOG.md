@@ -5,6 +5,14 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-16
+
+The first week of running 0.7.0. GitHub started the watchdog's scheduled runs many hours late, so
+an uptime monitor outside GitHub and Google Cloud now gives the morning alert, and the health
+check keeps its answer so that the monitor does not keep Neon's compute awake. The local warehouse
+moves to DuckDB 2, and Dependabot's first runs brought fixes to its own configuration, to the
+release notes and to this file's links.
+
 ### Added
 
 - An uptime monitor at UptimeRobot reads `/api/v1/health` every five minutes and e-mails when
@@ -343,7 +351,8 @@ Google Cloud reports a stopped project the next morning.
 - A Docker image and a Compose stack, and CI with lint, import rules, strict types, tests,
   branch coverage, a dependency audit and a Docker run.
 
-[Unreleased]: https://github.com/lecorrr/adspend-platform/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/lecorrr/adspend-platform/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/lecorrr/adspend-platform/releases/tag/v0.8.0
 [0.7.0]: https://github.com/lecorrr/adspend-platform/releases/tag/v0.7.0
 [0.6.0]: https://github.com/lecorrr/adspend-platform/releases/tag/v0.6.0
 [0.5.0]: https://github.com/lecorrr/adspend-platform/releases/tag/v0.5.0
