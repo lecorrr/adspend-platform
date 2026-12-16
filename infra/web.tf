@@ -1,6 +1,6 @@
 # The app: a Cloud Run service on Postgres at Neon, and a job that migrates its database before
-# each release. The two secrets exist from the first apply so their values can be added first;
-# the service and the job come with web = true. docs/setup/google-cloud.md, section The app.
+# each release. Its secrets exist from the first apply so their values can be added first; the
+# service and the job come with web = true. docs/setup/google-cloud.md, section The app.
 
 locals {
   web_service_name = "adspend-web"
@@ -22,9 +22,21 @@ locals {
     ADSPEND_WEB_API_CALLERS  = google_service_account.job.email
   }
 
-  # The service's own: the migration job needs neither the assistant nor its key.
-  web_service_env     = merge(local.web_env, local.assistant_env)
-  web_service_secrets = merge(local.web_secrets, local.assistant_secrets)
+  # With a chat, the app posts its alerts to it straight to Telegram, at the daily run's request
+  # (decision record 11); without one they stay on its pages.
+  alerts_to_telegram = var.alerts_telegram_chat != ""
+
+  alerts_env = local.alerts_to_telegram ? {
+    ADSPEND_WEB_ALERTS_TELEGRAM_CHAT = var.alerts_telegram_chat
+  } : {}
+
+  alerts_secrets = local.alerts_to_telegram ? {
+    ADSPEND_WEB_ALERTS_TELEGRAM_TOKEN = google_secret_manager_secret.alerts_telegram_token.secret_id
+  } : {}
+
+  # The service's own: the migration job needs neither the assistant nor the alerts.
+  web_service_env     = merge(local.web_env, local.assistant_env, local.alerts_env)
+  web_service_secrets = merge(local.web_secrets, local.assistant_secrets, local.alerts_secrets)
 
   # Google's sample images, until the deploy workflow sets the release's.
   placeholder_service_image = "us-docker.pkg.dev/cloudrun/container/hello:latest"
@@ -52,6 +64,18 @@ resource "google_secret_manager_secret" "web_database_url" {
 
 resource "google_secret_manager_secret" "web_secret_key" {
   secret_id = "adspend-web-secret-key"
+
+  replication {
+    auto {}
+  }
+
+  depends_on = [google_project_service.used]
+}
+
+# The alerts' bot token, a container as well: it exists from this apply so its value can be added
+# before alerts_telegram_chat turns the alerts on.
+resource "google_secret_manager_secret" "alerts_telegram_token" {
+  secret_id = "adspend-alerts-telegram-token"
 
   replication {
     auto {}

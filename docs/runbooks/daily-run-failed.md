@@ -38,6 +38,7 @@ gcloud logging read 'resource.type="cloud_run_job" AND labels."run.googleapis.co
 | `FAIL exchange rates` | The NBU did not answer. A day without its rate leaves the amount in hryvnias empty, so the fact table's not-null test fails the models too | Run it again once the NBU answers; each run fetches the recent rates again |
 | `models FAILED` | A dbt model or test failed | dbt's output above it names the model and the test; fix it in a pull request |
 | `FAIL pacing through <day>` | The run could not reach the app, or the app refused it | [app-down](app-down.md); a 401 or 403 means the app does not accept the job's identity, set in Terraform as `ADSPEND_WEB_API_CALLERS` |
+| `FAIL alerts`, then `pacing ok, alerts FAILED` | The data is in; alert notices still wait after the run's tries, with Telegram's answer | [alerts](alerts.md). The next run tries them again |
 | Exit code 2 | A configuration problem; the message names the setting | Fix it in `infra/` or in its secret |
 
 ## Fix

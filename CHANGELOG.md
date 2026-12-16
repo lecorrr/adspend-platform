@@ -7,6 +7,13 @@ uses [semantic versioning](https://semver.org/).
 
 ### Added
 
+- Alerts from the app on Google Cloud. Given a chat (`alerts_telegram_chat` in Terraform) and a
+  bot's token in Secret Manager, the app posts each alert that opens or resolves straight to
+  Telegram, since no n8n runs there ([decision record 11](docs/adr/0011-cloud-alerts-straight-to-telegram.md)).
+  The daily run asks for the delivery through `POST /api/v1/alerts/deliver` right after it sends
+  the day's pacing, asks again after 1, 2 and 4 minutes while notices wait, and fails when some
+  still do. The bot's token is kept out of every log line and error.
+
 - A restore drill for the app's database, `make restore-drill`. It reads every table of
   production in one snapshot, has Neon's API make a branch of production as it was at that
   moment, checks that the branch holds the same tables and rows, times each step and deletes the

@@ -24,7 +24,7 @@
 | `transform/` | The dbt project: staging views over the landing tables, money in UAH, the fact table, monthly reports, budget pacing and the spend billing invoices, on DuckDB or BigQuery. |
 | `adspend.web` | The app, a Django project: its settings, validated like the pipeline's (`config.py`), the Argon2id hasher and the URLs. |
 | `adspend.web.clients` | Clients with their contracts, ad accounts and monthly budgets, checked by the core's rules and by database constraints; the roles and who may manage which client. |
-| `adspend.web.pacing` | The daily pacing snapshots and the alerts, the rules that open, resolve and acknowledge them, the notices of their changes and the relay that delivers the notices to n8n. |
+| `adspend.web.pacing` | The daily pacing snapshots and the alerts, the rules that open, resolve and acknowledge them, the notices of their changes and the relay that delivers the notices to n8n or straight to Telegram. |
 | `adspend.web.assistant` | The assistant's conversations: each question with its answer and trace, the daily limits, and the service that asks Gemini through the MCP server. |
 | `adspend.web.api` | The job's API: the clients, budgets and contract terms out, a day's pacing in, and who may call it; and the public health the uptime monitor and the watchdog read. |
 | `adspend.web.pages` | The signed-in pages: the dashboard, the alerts, the clients, the budget form and the assistant. |
@@ -176,7 +176,7 @@ flowchart LR
 | `GET /api/v1/budgets` | | The active clients' budgets, in the budgets file's shape. |
 | `GET /api/v1/billing-terms` | | Every client with a fee, inactive ones included, with its contract terms. |
 | `PUT /api/v1/pacing/<YYYY-MM-DD>` | The pacing rows through that day | The clients stored, the ones the app does not know, and the alerts opened, resolved and still open. 400 for rows that break the core's rules, repeat a client or belong to another day. |
-| `POST /api/v1/alerts/deliver` | `{}` | Delivers the alert notices that are due, for up to 20 seconds: `delivering` (false where alerts stay on the pages), how many were `sent` and `given_up`, how many are still `waiting`, and the oldest waiting one's last `problem`. |
+| `POST /api/v1/alerts/deliver` | `{}` | Delivers the alert notices that are due, for up to 20 seconds: `delivering` (false where alerts stay on the pages), how many were `sent` and `given_up`, how many are still `waiting`, and the last `problem` of the oldest one waiting, or else of the one given up last. |
 | `GET /api/v1/health` | | Public: `status` (`ok`, or `stale` once yesterday's pacing is overdue), the release's `version`, `data_through`, the newest day with pacing, and `expected_through`. It reads the newest day again only when the answer may have changed, to let Neon's compute sleep. |
 
 Every endpoint but `health` answers 401 without a credential the app can check, 403 for a caller
@@ -323,25 +323,38 @@ command that resumes.
 flowchart LR
     pacing[A day's pacing] --> evaluate[Alerts open and resolve]
     evaluate -- same transaction --> notices[(Notices)]
-    notices --> relay[relay_alerts]
-    relay -- POST, JWT HS256 --> webhook[n8n webhook: signature and expiry]
+    notices --> relay[The relay]
+    relay -- "here: POST, JWT HS256" --> webhook[n8n webhook: signature and expiry]
     webhook --> telegram[Telegram node]
     telegram --> chat[Chat]
+    relay -- "on Google Cloud: sendMessage" --> botapi[Telegram's Bot API]
+    botapi --> chat
 ```
 
-1. Where the app has `ADSPEND_WEB_ALERTS_SECRET`, the evaluation that opens or resolves an
-   alert also writes a notice of it: the facts, and the message in Telegram's HTML with every
-   value from the data escaped. One notice per alert and event, by a unique constraint.
+The relay runs beside the app as `relay_alerts` where n8n runs, and on Google Cloud inside the
+daily run's request to `POST /api/v1/alerts/deliver`, since no n8n and no relay process run there
+([ADR 11](docs/adr/0011-cloud-alerts-straight-to-telegram.md)).
+
+1. Where the app has a channel for alerts, `ADSPEND_WEB_ALERTS_SECRET` for n8n or
+   `ADSPEND_WEB_ALERTS_TELEGRAM_TOKEN` with `_CHAT` for Telegram, never both, the evaluation that
+   opens or resolves an alert also writes a notice of it: the facts, and the message in
+   Telegram's HTML with every value from the data escaped. One notice per alert and event, by a
+   unique constraint.
 2. The relay claims the oldest due notice in a short transaction, `FOR UPDATE SKIP LOCKED`, and
    moves its next attempt past the time a delivery can take, so a second relay leaves it alone.
    A notice waits while an earlier one about the same alert is undelivered.
 3. It posts the notice outside any transaction as the claims of a JWT, HS256 with the shared key,
    valid five minutes. n8n's webhook checks the signature and the expiry, the workflow reads only
-   the claims, and the Telegram node posts the text; the webhook answers when Telegram has.
-4. A 2xx marks the notice sent. Anything else is recorded and tried again after 30 seconds,
-   doubling to an hour, then given up after eight tries; when n8n cannot be reached at all, the
-   round ends without spending the other notices' tries. The relay finishes the notice in hand on
-   SIGTERM.
+   the claims, and the Telegram node posts the text; the webhook answers when Telegram has. On
+   Google Cloud it posts the text to Telegram's `sendMessage` for the chat instead.
+4. A 2xx marks the notice sent, from Telegram with `ok` true. Anything else is recorded and tried
+   again after 30 seconds, doubling to an hour, then given up after eight tries; when n8n or
+   Telegram cannot be reached at all, the round ends without spending the other notices' tries.
+   The relay finishes the notice in hand on SIGTERM.
+5. On Google Cloud the daily run asks right after the app has its pacing. The request delivers
+   what is due for up to 20 seconds and answers what still waits; the run asks again after 1, 2
+   and 4 minutes while notices wait, then fails its alerts' line, and the next day's run tries
+   again.
 
 ## Deployment
 
@@ -381,7 +394,7 @@ flowchart LR
 | --- | --- | --- |
 | `adspend-job` | run queries; read and write tables; add objects; read the two secrets in live mode | the project for queries; each dataset, the bucket and each secret otherwise |
 | `adspend-scheduler` | start the job | the job |
-| `adspend-web` | read the app's two secrets, the database URL and Django's key, and with the assistant the Gemini key; call the MCP server | each secret; the MCP service |
+| `adspend-web` | read the app's two secrets, the database URL and Django's key, with the assistant the Gemini key, and with alerts to Telegram the bot's token; call the MCP server | each secret; the MCP service |
 | `adspend-mcp` | run queries; read the analytics dataset | the project for queries; that dataset |
 | `adspend-deploy` | push images; update and run the daily job and the migration job; update the app and the MCP server; act as `adspend-job`, `adspend-web` and `adspend-mcp` | the image registry, the two jobs, the two services and those accounts |
 | GitHub release workflows | act as `adspend-deploy` | that account, through the provider's condition on owner id, repository id and tag |
@@ -460,6 +473,11 @@ flowchart LR
   a relay that retries, signed as a JWT, and n8n turns it into a Telegram message, so where
   messages go is changed in n8n. [ADR 8](docs/adr/0008-alerts-to-telegram-through-n8n.md) has the
   reasons.
+- **The cloud's alerts straight to Telegram, when the daily run asks.** Cloud Run has no n8n and
+  no process that runs all the time, so the app posts to the Bot API itself, inside a request the
+  daily run makes once it has sent the pacing: nothing polls, and the database wakes only when
+  there is something to send. [ADR 11](docs/adr/0011-cloud-alerts-straight-to-telegram.md) has the
+  reasons.
 - **Pull requests, runbooks and a watchdog.** Every change goes through a pull request with green
   checks, enforced by rulesets; failures have runbooks and incidents postmortems; a watchdog
   outside Google Cloud reports a stopped project the next morning, for free.
@@ -485,7 +503,8 @@ after the wait Gemini asks for, two minutes at most; a used-up daily quota and a
 not, and stop the run or the question with Gemini's message. The app does not retry: the person
 asks again. A tool's error on its arguments goes back to the model, which reads it and corrects
 the call; an MCP server that cannot be reached fails the question. The alerts' relay tries a
-notice again after 30 seconds, doubling to an hour, eight times in all.
+notice again after 30 seconds, doubling to an hour, eight times in all; on Google Cloud only while
+the daily run asks, so four times on the first day and once a day after that.
 
 ERPNext answers its refusals with the exception's class, which the connector keeps as the error's
 kind. 429, the 5xx of a gateway and Frappe's deadlocks (508) are retried; an exception Frappe
@@ -567,7 +586,10 @@ and the staff's sign-ins to the app.
   forged nor a replayed request can post a message after that. Every value from the data is
   escaped in the message's HTML. The key and the bot's token live in `.env`, and n8n keeps them
   encrypted as credentials; the setup hands them over in a file only its owner can read, deleted
-  at once. n8n publishes its editor on loopback only.
+  at once. n8n publishes its editor on loopback only. On Google Cloud the app posts to Telegram
+  itself: the bot's token is a secret only the app's account reads, at a pinned version, and it
+  is part of every URL the bot calls, so the HTTP client's line for each request is not logged
+  and an error shows `<token>` in its place.
 - **The public health:** `/api/v1/health` answers anyone, for the watchdog: the release, two
   dates and whether the data is in, nothing of any client, with one indexed query and no cache.
   The watchdog checks the answer's shape before any of it goes into an issue.
@@ -610,7 +632,9 @@ and the staff's sign-ins to the app.
   before and after, and `SPLIT=test` once before the release; a difference inside the interval is
   not an improvement.
 - **Another channel for alerts:** a node in the n8n workflow, beside or instead of Telegram's;
-  the app does not change.
+  the app does not change. For the app on Google Cloud: a new kind of `AlertChannel` in
+  `adspend.web.config`, and a function in the relay that posts to it; the outbox, the waits and
+  the giving up stay.
 
 ## Operations
 
@@ -651,5 +675,6 @@ each failure; these are the facts they build on.
   service's (Cloud Run, Services, `adspend-mcp`). An eval run keeps its results and report under
   the data folder's `evals/`, and `--resume` carries on a stopped one.
 - The relay's log says each round's notices sent, to try again and given up, and the admin keeps
-  each notice's last error; [alerts](docs/runbooks/alerts.md) has the command that sends given-up
-  notices again after a long outage.
+  each notice's last error; on Google Cloud the daily run's `alerts` line says what was delivered
+  and what waits, with Telegram's answer. [alerts](docs/runbooks/alerts.md) has the command that
+  sends given-up notices again after a long outage.

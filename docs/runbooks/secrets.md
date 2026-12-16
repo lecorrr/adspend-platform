@@ -13,6 +13,7 @@ undo the leak.
 | `adspend-settings`, the platforms' tokens | Secret Manager | The job, in live mode | Its version; the next run reads it |
 | `adspend-accounts`, the accounts file | Secret Manager | The job, in live mode | Its version |
 | `adspend-gemini-api-key` | Secret Manager; the key at Google AI Studio | The app | Its version, then delete the old key in AI Studio |
+| `adspend-alerts-telegram-token`, the cloud's bot | Secret Manager; the bot at BotFather | The app, with `alerts_telegram_chat` | BotFather's `/revoke` gives a new token and stops the old one at once: add it, then its version |
 | The ERPNext billing user's key | `data/erpnext-billing.env` or `.env` | `adspend bill` | `adspend erpnext setup --new-key` with the administrator's key; the old one stops at once |
 | The Telegram bot's token, the alerts' signing key | `.env` on the machine that runs n8n | n8n, the app and the relay | [docs/setup/alerts.md](../setup/alerts.md), "Changing the bot, the chat or the key"; revoke an old bot token with BotFather's `/revoke` |
 | GitHub | None: deploys use Workload Identity, the watchdog the workflow's own token | | |
