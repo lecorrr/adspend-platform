@@ -239,8 +239,9 @@ make web               # the migrations, the demo clients, then the app on http:
 `uv run adspend daily`. `make web-up` runs the app in its own image instead, as Cloud Run does.
 
 The job's API is under `/api/v1/`: `GET clients` and `GET budgets` in the files' shape, `GET
-billing-terms` with every client's contract, and `PUT pacing/<day>` with the pacing through that
-day. It accepts a Google identity token from the job's service account, or locally the token the
+billing-terms` with every client's contract, `PUT pacing/<day>` with the pacing through that
+day, and `POST alerts/deliver`, which delivers the alerts that pacing opened or resolved where
+the app sends them on. It accepts a Google identity token from the job's service account, or locally the token the
 app was given; it sets no cookies. One route is public, `GET health`, for the watchdog: it names
 the release, the newest day the app has pacing for, and the day it should have by now, which is
 yesterday from 07:30 in Kyiv (`ADSPEND_WEB_DATA_DUE`), and nothing of any client.

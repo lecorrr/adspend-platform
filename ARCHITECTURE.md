@@ -176,7 +176,8 @@ flowchart LR
 | `GET /api/v1/budgets` | | The active clients' budgets, in the budgets file's shape. |
 | `GET /api/v1/billing-terms` | | Every client with a fee, inactive ones included, with its contract terms. |
 | `PUT /api/v1/pacing/<YYYY-MM-DD>` | The pacing rows through that day | The clients stored, the ones the app does not know, and the alerts opened, resolved and still open. 400 for rows that break the core's rules, repeat a client or belong to another day. |
-| `GET /api/v1/health` | | Public: `status` (`ok`, or `stale` once yesterday's pacing is overdue), the release's `version`, `data_through`, the newest day with pacing, and `expected_through`. One query, never cached. |
+| `POST /api/v1/alerts/deliver` | `{}` | Delivers the alert notices that are due, for up to 20 seconds: `delivering` (false where alerts stay on the pages), how many were `sent` and `given_up`, how many are still `waiting`, and the oldest waiting one's last `problem`. |
+| `GET /api/v1/health` | | Public: `status` (`ok`, or `stale` once yesterday's pacing is overdue), the release's `version`, `data_through`, the newest day with pacing, and `expected_through`. It reads the newest day again only when the answer may have changed, to let Neon's compute sleep. |
 
 Every endpoint but `health` answers 401 without a credential the app can check, 403 for a caller
 that may not use the API, and 503 when Google's signing keys cannot be fetched, which the job

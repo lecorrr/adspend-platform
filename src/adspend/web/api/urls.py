@@ -9,4 +9,5 @@ urlpatterns = [
     path("budgets", views.budgets, name="api-budgets"),
     path("billing-terms", views.billing_terms, name="api-billing-terms"),
     path("pacing/<str:day>", views.pacing, name="api-pacing"),
+    path("alerts/deliver", views.deliver_alerts, name="api-alerts-deliver"),
 ]

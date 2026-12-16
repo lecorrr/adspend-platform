@@ -1,6 +1,6 @@
 """The adspend app's API, as the daily job uses it: the clients with their ad accounts and the
-budgets before a run, and the day's pacing after it; and the clients' contract terms, which the
-billing run reads.
+budgets before a run, the day's pacing after it, and then the alerts it opened or resolved, which
+the app delivers when asked; and the clients' contract terms, which the billing run reads.
 
 Every call carries a bearer token. On Google Cloud it is an identity token for the job's own
 service account, from the metadata server, which the app verifies; against a local app it is the
@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import date
 
 import httpx
+from pydantic import Field
 
 from adspend.connectors.http import (
     Http,
@@ -60,6 +61,26 @@ class _Receipt(Model):
     alerts: _AlertCounts
 
 
+@dataclass(frozen=True, slots=True)
+class AlertDelivery:
+    """What the app did when asked to deliver its alert notices. `waiting` counts every notice
+    not yet delivered, with `problem`, the oldest one's last failure."""
+
+    delivering: bool
+    sent: int
+    given_up: int
+    waiting: int
+    problem: str
+
+
+class _Delivery(Model):
+    delivering: bool
+    sent: int = Field(ge=0)
+    given_up: int = Field(ge=0)
+    waiting: int = Field(ge=0)
+    problem: str
+
+
 class _Error(Model):
     error: str
 
@@ -98,6 +119,23 @@ class AppApi:
             alerts_opened=receipt.alerts.opened,
             alerts_resolved=receipt.alerts.resolved,
             alerts_open=receipt.alerts.open,
+        )
+
+    async def deliver_alerts(self) -> AlertDelivery:
+        """Asks the app to deliver the alert notices that are due: on Cloud Run nothing else
+        does. Asking again is safe; a notice goes once."""
+        path = "/api/v1/alerts/deliver"
+        body = await self._call("POST", path, {})
+        try:
+            delivery = _Delivery.model_validate(body)
+        except ValueError as e:
+            raise ResponseShapeError(SOURCE, f"unexpected answer to POST {path}: {e}") from e
+        return AlertDelivery(
+            delivering=delivery.delivering,
+            sent=delivery.sent,
+            given_up=delivery.given_up,
+            waiting=delivery.waiting,
+            problem=delivery.problem,
         )
 
     async def _call(self, method: str, path: str, body: JsonValue = None) -> JsonValue:

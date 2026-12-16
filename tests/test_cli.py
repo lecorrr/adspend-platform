@@ -12,7 +12,7 @@ import duckdb
 import httpx
 import pytest
 
-from adspend import cli, transform, wiring
+from adspend import cli, loading, transform, wiring
 from adspend.connectors.google_oauth import AuthorizationRequest
 from adspend.core.models import Client, Run
 from adspend.fakeads import Failures, create_app
@@ -638,6 +638,14 @@ KVITKA_BUDGET = {
     "budgets": [{"client_id": "kvitka", "month": "2026-12-01", "budget_uah": "650000"}]
 }
 RECEIPT = {"clients": 1, "unknown_clients": [], "alerts": {"opened": 1, "resolved": 0, "open": 1}}
+DELIVERED = {"delivering": True, "sent": 1, "given_up": 0, "waiting": 0, "problem": ""}
+WAITING = {
+    "delivering": True,
+    "sent": 0,
+    "given_up": 0,
+    "waiting": 1,
+    "problem": "Telegram answered 400: Bad Request: chat not found",
+}
 _PACING_TABLE = """
 CREATE TABLE analytics.main.client_pacing AS
 SELECT 'kvitka' AS client_id, DATE '{month}' AS month, DATE '{day}' AS through_day,
@@ -670,6 +678,7 @@ def app(monkeypatch: pytest.MonkeyPatch) -> FakeApp:
             "/api/v1/clients": [json_response(200, KVITKA_IN_THE_APP)],
             "/api/v1/budgets": [json_response(200, KVITKA_BUDGET)],
             "/api/v1/pacing/2026-12-01": [json_response(200, RECEIPT)],
+            "/api/v1/alerts/deliver": [json_response(200, DELIVERED)],
         }
     )
 
@@ -697,7 +706,8 @@ def test_daily_with_the_app_lands_its_clients_and_budgets_and_sends_the_pacing(
         "ok   pacing through 2026-12-01: 1 clients sent to the app; "
         "alerts 1 opened, 0 resolved, 1 open"
     ) in out
-    assert out.rstrip().endswith("landing ok, models ok, pacing ok")
+    assert "ok   alerts: 1 delivered" in out
+    assert out.rstrip().endswith("landing ok, models ok, pacing ok, alerts ok")
     assert _landed(tmp_path, "SELECT DISTINCT client_id FROM landing_campaign_day") == [("kvitka",)]
     assert _landed(tmp_path, "SELECT client_id, month, budget_micros FROM landing_budget") == [
         ("kvitka", date(2026, 12, 1), 650_000_000_000)
@@ -706,14 +716,110 @@ def test_daily_with_the_app_lands_its_clients_and_budgets_and_sends_the_pacing(
         ("GET", "/api/v1/clients"),
         ("GET", "/api/v1/budgets"),
         ("PUT", "/api/v1/pacing/2026-12-01"),
+        ("POST", "/api/v1/alerts/deliver"),
     ]
     assert {r.headers["Authorization"] for r in app.requests} == {"Bearer local-app-token"}
-    (sent,) = json.loads(app.requests[-1].content)["rows"]
+    (sent,) = json.loads(app.requests[-2].content)["rows"]
     assert (sent["client_id"], sent["spend_to_date_uah"], sent["pacing"]) == (
         "kvitka",
         "25000.50",
         "1.192",
     )
+
+
+@pytest.fixture
+def pauses(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """The daily run's waits between its requests to deliver, recorded instead of waited."""
+    waits: list[float] = []
+    monkeypatch.setattr(loading, "pause", waits.append)
+    return waits
+
+
+@pytest.mark.usefixtures("on_2_december")
+def test_daily_asks_again_while_alerts_wait_waiting_longer_each_time(
+    run: Main, dbt: Path, app: FakeApp, tmp_path: Path, pauses: list[float]
+) -> None:
+    _models_built_through(tmp_path, "2026-12-01")
+    app.answers["/api/v1/alerts/deliver"] = [
+        json_response(200, WAITING),
+        json_response(200, WAITING),
+        json_response(200, DELIVERED),
+    ]
+
+    code, out, _ = run("daily")
+
+    assert code == 0, out
+    assert pauses == [60.0, 120.0]
+    assert "ok   alerts: 1 delivered" in out
+    assert out.rstrip().endswith("pacing ok, alerts ok")
+
+
+@pytest.mark.usefixtures("on_2_december")
+def test_daily_fails_when_alerts_still_wait_after_its_last_try(
+    run: Main, dbt: Path, app: FakeApp, tmp_path: Path, pauses: list[float]
+) -> None:
+    _models_built_through(tmp_path, "2026-12-01")
+    app.answers["/api/v1/alerts/deliver"] = [json_response(200, WAITING)]
+
+    code, out, _ = run("daily")
+
+    assert code == 1
+    assert pauses == [60.0, 120.0, 240.0]
+    assert [r.url.path for r in app.requests].count("/api/v1/alerts/deliver") == 4
+    assert (
+        "FAIL alerts: 0 delivered, 1 waiting, 0 given up: Telegram answered 400: Bad Request: "
+        "chat not found; the next run tries the waiting ones again"
+    ) in out
+    assert out.rstrip().endswith("pacing ok, alerts FAILED")
+
+
+@pytest.mark.parametrize(
+    ("answer", "line", "code"),
+    [
+        (
+            json_response(200, DELIVERED | {"delivering": False, "sent": 0}),
+            "ok   alerts: the app keeps them on its pages",
+            0,
+        ),
+        (
+            json_response(503, {"error": "starting"}),
+            "FAIL alerts: the app: HTTP 503 on POST /api/v1/alerts/deliver: starting",
+            1,
+        ),
+        (
+            json_response(200, WAITING | {"waiting": 0, "given_up": 1}),
+            "FAIL alerts: 0 delivered, 0 waiting, 1 given up: Telegram answered 400: Bad Request: "
+            "chat not found; docs/runbooks/alerts.md sends them again",
+            1,
+        ),
+        (
+            json_response(200, {"delivering": True}),
+            "FAIL alerts: the app: unexpected answer to POST /api/v1/alerts/deliver",
+            1,
+        ),
+    ],
+)
+@pytest.mark.usefixtures("on_2_december")
+@pytest.mark.usefixtures("dbt")
+def test_daily_says_what_became_of_the_alerts_without_waiting(
+    run: Main,
+    app: FakeApp,
+    tmp_path: Path,
+    pauses: list[float],
+    monkeypatch: pytest.MonkeyPatch,
+    answer: httpx.Response,
+    line: str,
+    code: int,
+) -> None:
+    _models_built_through(tmp_path, "2026-12-01")
+    app.answers["/api/v1/alerts/deliver"] = [answer]
+    monkeypatch.setenv("ADSPEND_RETRY_ATTEMPTS", "1")
+
+    result, out, _ = run("daily")
+
+    assert result == code, out
+    assert line in out
+    assert pauses == []
 
 
 @pytest.mark.usefixtures("on_2_december")
@@ -844,5 +950,5 @@ def test_daily_on_bigquery_sends_the_pacing_bigquery_built(
 
     assert code == 0, out
     assert any("adspend_analytics.client_pacing" in s.sql for s in warehouse.statements)
-    (sent,) = json.loads(app.requests[-1].content)["rows"]
+    (sent,) = json.loads(app.requests[-2].content)["rows"]
     assert (sent["status"], sent["budget_uah"]) == ("no_budget", None)

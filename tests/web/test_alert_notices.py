@@ -24,6 +24,7 @@ from django.test import override_settings
 from django.utils import timezone
 
 from adspend.core.pacing import PacingStatus, parse_pacing_document
+from adspend.web.api import views
 from adspend.web.clients.models import Client
 from adspend.web.config import N8nAlerts, TelegramAlerts
 from adspend.web.pacing import relay
@@ -535,6 +536,95 @@ def test_what_the_relay_posts_is_what_telegram_takes(kvitka: Client, manager: Us
         (BOT_TOKEN, CHAT, resolution.payload["text"]),
     ]
     assert "Kvitka &lt;Flowers&gt; &amp; Co" in taken[0]["text"]
+
+
+# Delivered when the daily run asks
+
+API_TOKEN = "a-local-token-of-at-least-32-characters"
+
+
+def _ask(bot: BotApi, monkeypatch: pytest.MonkeyPatch, alerts: object = TELEGRAM) -> Any:
+    monkeypatch.setattr(
+        relay, "http_client", lambda: httpx2.Client(transport=httpx2.MockTransport(bot.handle))
+    )
+    with override_settings(ADSPEND_API_TOKEN=API_TOKEN, ADSPEND_ALERTS=alerts):
+        answer = Browser().post(
+            "/api/v1/alerts/deliver",
+            data="{}",
+            content_type="application/json",
+            headers={"Authorization": f"Bearer {API_TOKEN}"},
+        )
+    assert answer.status_code == 200
+    return answer.json()
+
+
+def test_the_daily_runs_request_delivers_what_is_due(
+    kvitka: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _over(kvitka)
+    AlertNotice.objects.update(next_attempt_at=timezone.now())
+    bot = BotApi()
+
+    answer = _ask(bot, monkeypatch)
+
+    assert answer == {"delivering": True, "sent": 1, "given_up": 0, "waiting": 0, "problem": ""}
+    assert len(bot.requests) == 1
+    assert AlertNotice.objects.get().sent_at is not None
+
+
+def test_what_still_waits_is_counted_with_the_oldest_ones_problem(
+    kvitka: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _over(kvitka)
+    AlertNotice.objects.update(next_attempt_at=timezone.now())
+
+    answer = _ask(BotApi(REFUSED), monkeypatch)
+
+    assert answer == {
+        "delivering": True,
+        "sent": 0,
+        "given_up": 0,
+        "waiting": 1,
+        "problem": "Telegram answered 400: Bad Request: chat not found",
+    }
+
+
+def test_a_notice_given_up_answers_its_problem_when_none_waits(
+    kvitka: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _over(kvitka)
+    AlertNotice.objects.update(next_attempt_at=timezone.now(), attempts=relay.MAX_ATTEMPTS - 1)
+
+    answer = _ask(BotApi(REFUSED), monkeypatch)
+
+    assert answer == {
+        "delivering": True,
+        "sent": 0,
+        "given_up": 1,
+        "waiting": 0,
+        "problem": "Telegram answered 400: Bad Request: chat not found",
+    }
+
+
+def test_the_request_starts_nothing_once_its_time_is_up(
+    kvitka: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _over(kvitka)
+    AlertNotice.objects.update(next_attempt_at=timezone.now())
+    monkeypatch.setattr(views, "DELIVERY_BUDGET_S", 0.0)
+    bot = BotApi()
+
+    answer = _ask(bot, monkeypatch)
+
+    assert (answer["sent"], answer["waiting"], bot.requests) == (0, 1, [])
+
+
+def test_where_alerts_stay_on_the_pages_the_request_says_so(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    answer = _ask(BotApi(), monkeypatch, alerts=None)
+
+    assert answer == {"delivering": False, "sent": 0, "given_up": 0, "waiting": 0, "problem": ""}
 
 
 # The command
