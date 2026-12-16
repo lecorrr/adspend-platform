@@ -1,7 +1,8 @@
 """The rules the GitHub workflows, rulesets and Dependabot keep, which no run on a branch would
 show: actions pinned to commits, read-only tokens by default, every deploy taking the traffic,
 the ruleset requiring exactly CI's jobs, the watchdog running after the data is due, one uv
-version, and images that Dependabot can reach, edit and its exceptions name."""
+version, and images pinned by digest where Dependabot can reach, edit and its exceptions name
+them."""
 
 import json
 import re
@@ -21,6 +22,9 @@ KYIV = ZoneInfo("Europe/Kyiv")
 # The registries Dependabot's updates reach: Docker Hub, which an image without a host is
 # from, and GitHub's. n8n's own, docker.n8n.io, failed its first run.
 DEPENDABOT_REGISTRIES = {None, "ghcr.io"}
+# A tag with the digest it stood for: the tag says which release, the digest pins the bytes, and
+# Dependabot moves both, a rebuilt image of the same tag included.
+PINNED = re.compile(r"[^\s@]+:[^\s@/]+@sha256:[0-9a-f]{64}")
 
 
 def _load(path: Path) -> dict[Any, Any]:
@@ -185,6 +189,27 @@ def test_every_image_comes_from_a_registry_dependabot_reaches(images: list[str])
     assert images
     for image in images:
         assert _registry(image) in DEPENDABOT_REGISTRIES, image
+
+
+@pytest.mark.parametrize(
+    "images", [_dockerfile_images(), _compose_images()], ids=["Dockerfile", "compose.yaml"]
+)
+def test_every_image_is_pinned_by_its_tag_and_digest(images: list[str]) -> None:
+    assert images
+    assert [image for image in images if not PINNED.fullmatch(image)] == []
+
+
+def test_no_workflow_starts_containers_of_its_own() -> None:
+    # A service or job container's image would be pinned where Dependabot does not look; CI's
+    # Postgres comes from compose.yaml instead.
+    containers = [
+        f"{path.name}: {name}"
+        for path in WORKFLOWS
+        for name, job in _load(path)["jobs"].items()
+        if "services" in job or "container" in job
+    ]
+
+    assert containers == []
 
 
 @pytest.mark.parametrize(

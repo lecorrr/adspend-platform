@@ -36,6 +36,10 @@ uses [semantic versioning](https://semver.org/).
 - Artifact Registry deletes an image once it is a day old unless it is one of the two newest of
   its kind, the one that runs and the one before it. Waiting a week kept five of each after a busy
   week.
+- The local stack's images are pinned by digest under their tags, and CI takes its Postgres from
+  `compose.yaml` with `make db` instead of a service container, so an image that changes under
+  its tag reaches neither without a pull request. Dependabot moves the tag and the digest
+  together, a rebuilt image of the same tag included.
 
 ## [0.8.0] - 2026-12-16
 
