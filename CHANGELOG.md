@@ -5,12 +5,31 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-16
+
+The first week of running 0.7.0. GitHub started the watchdog's scheduled runs many hours late, so
+an uptime monitor outside GitHub and Google Cloud now gives the morning alert, and the health
+check keeps its answer so that the monitor does not keep Neon's compute awake. The local warehouse
+moves to DuckDB 2, and Dependabot's first runs brought fixes to its own configuration, to the
+release notes and to this file's links.
+
+### Added
+
+- An uptime monitor at UptimeRobot reads `/api/v1/health` every five minutes and e-mails when
+  `"status": "ok"` is missing, because from 12 to 15 December GitHub started the watchdog's
+  scheduled runs 14 to 20 hours late
+  ([decision record 10](docs/adr/0010-an-uptime-monitor-for-the-morning-alert.md)). The runbooks
+  say how to set it up; the watchdog keeps the incident issue.
+
 ### Changed
 
+- `/api/v1/health` keeps the newest pacing day it read, six hours while it is in time and half an
+  hour while it is late, and reads it again when the due date moves on. A check every five
+  minutes would otherwise keep Neon's compute awake and use up its 100 free hours a month in about
+  four days.
 - The watchdog runs again two hours after its morning check, because GitHub may start a scheduled
-  run late or drop it when it is busy: its first scheduled run, on 12 December, was more than 40
-  minutes late. A second run that finds the same problem comments on the same incident, and one
-  that finds the app healthy again closes it.
+  run late or drop it when it is busy. A second run that finds the same problem comments on the
+  same incident, and one that finds the app healthy again closes it.
 - DuckDB 2.0, from 1.5, for the local warehouse, CI and the evals. dbt's models move from
   `analytics.analytics` to the file's main schema, `analytics.main`, as the landing file's tables
   are in `landing.main`: DuckDB 2 finds a schema named like its file ambiguous inside views, and
@@ -332,7 +351,8 @@ Google Cloud reports a stopped project the next morning.
 - A Docker image and a Compose stack, and CI with lint, import rules, strict types, tests,
   branch coverage, a dependency audit and a Docker run.
 
-[Unreleased]: https://github.com/lecorrr/adspend-platform/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/lecorrr/adspend-platform/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/lecorrr/adspend-platform/releases/tag/v0.8.0
 [0.7.0]: https://github.com/lecorrr/adspend-platform/releases/tag/v0.7.0
 [0.6.0]: https://github.com/lecorrr/adspend-platform/releases/tag/v0.6.0
 [0.5.0]: https://github.com/lecorrr/adspend-platform/releases/tag/v0.5.0

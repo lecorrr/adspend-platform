@@ -1,5 +1,6 @@
-"""/api/v1/health, which the watchdog outside Google Cloud reads every morning: public, one
-query, and stale once yesterday's pacing is overdue."""
+"""/api/v1/health, which the uptime monitor reads every five minutes and the watchdog every
+morning: public, stale once yesterday's pacing is overdue, and asking the database only when its
+answer may have changed."""
 
 from datetime import UTC, date, datetime, time
 from types import SimpleNamespace
@@ -94,16 +95,82 @@ def test_the_due_time_is_a_setting(monkeypatch: pytest.MonkeyPatch, kvitka: Clie
     assert Browser().get("/api/v1/health").json()["status"] == "ok"
 
 
+class _Clock:
+    def __init__(self) -> None:
+        self.now = 1_000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> _Clock:
+    clock = _Clock()
+    monkeypatch.setattr(views, "newest_pacing_day", views.NewestPacingDay(clock=clock))
+    return clock
+
+
+def _status() -> tuple[str, str | None]:
+    answer = Browser().get("/api/v1/health").json()
+    return answer["status"], answer["data_through"]
+
+
 @pytest.mark.usefixtures("kvitka")
-def test_it_needs_no_sign_in_and_reads_the_database_once(
+def test_it_needs_no_sign_in_and_asks_the_database_once_while_its_answer_holds(
     monkeypatch: pytest.MonkeyPatch, django_assert_num_queries: DjangoAssertNumQueries
 ) -> None:
     _at(monkeypatch, EIGHT_IN_KYIV)
 
     with django_assert_num_queries(1):
-        answer = Browser().get("/api/v1/health")
+        first = Browser().get("/api/v1/health")
+    with django_assert_num_queries(0):
+        second = Browser().get("/api/v1/health")
 
-    assert answer.status_code == 200
+    assert (first.status_code, second.status_code) == (200, 200)
+
+
+def test_late_pacing_is_looked_for_again_after_half_an_hour(
+    monkeypatch: pytest.MonkeyPatch, kvitka: Client, clock: _Clock
+) -> None:
+    _at(monkeypatch, EIGHT_IN_KYIV)
+    assert _status() == ("stale", None)
+
+    _paced_through(kvitka, date(2026, 12, 10))
+    clock.now += 29 * 60
+    assert _status() == ("stale", None)
+    clock.now += 2 * 60
+    assert _status() == ("ok", "2026-12-10")
+
+
+def test_pacing_in_time_is_read_again_after_six_hours(
+    monkeypatch: pytest.MonkeyPatch,
+    kvitka: Client,
+    clock: _Clock,
+    django_assert_num_queries: DjangoAssertNumQueries,
+) -> None:
+    _at(monkeypatch, EIGHT_IN_KYIV)
+    _paced_through(kvitka, date(2026, 12, 10))
+    assert _status() == ("ok", "2026-12-10")
+
+    clock.now += 6 * 60 * 60 - 60
+    with django_assert_num_queries(0):
+        _status()
+    clock.now += 2 * 60
+    with django_assert_num_queries(1):
+        _status()
+
+
+def test_a_new_due_date_reads_the_database_again(
+    monkeypatch: pytest.MonkeyPatch, kvitka: Client, clock: _Clock
+) -> None:
+    _at(monkeypatch, SEVEN_IN_KYIV)
+    _paced_through(kvitka, date(2026, 12, 9))
+    assert _status() == ("ok", "2026-12-09")
+
+    # The run lands, and at 07:30 the 10th is due: the answer is read again at once.
+    _paced_through(kvitka, date(2026, 12, 10))
+    _at(monkeypatch, EIGHT_IN_KYIV)
+    assert _status() == ("ok", "2026-12-10")
 
 
 @pytest.mark.parametrize("method", ["post", "put", "delete"])

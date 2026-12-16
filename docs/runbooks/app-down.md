@@ -1,7 +1,8 @@
 # The app does not answer
 
-**You see:** the watchdog's issue says the app did not answer or answered HTTP 503, Google's page
-"The service you requested is not available yet", or the app's own error page.
+**You see:** UptimeRobot's e-mail or the watchdog's issue says the app did not answer or answered
+HTTP 503, Google's page "The service you requested is not available yet", or the app's own error
+page.
 
 **It means:** Cloud Run cannot start an instance of the app, or the app starts and fails on every
 request. The daily job keeps landing data either way, but its pacing cannot reach the app.

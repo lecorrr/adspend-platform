@@ -4,6 +4,8 @@ included: {"error": "..."}."""
 
 import json
 import logging
+import threading
+import time
 from collections.abc import Callable
 from datetime import date
 from decimal import Decimal
@@ -68,19 +70,51 @@ def api(method: str) -> Callable[[ApiView], ApiView]:
     return decorate
 
 
+class NewestPacingDay:
+    """The newest day of pacing in the app, read from the database only when the answer may have
+    changed. Each query wakes Neon's compute, which then runs five more minutes before it stops,
+    and the free plan has 100 compute hours a month: an uptime monitor asking every five minutes
+    must not keep it awake. A day in time for today's due date is kept six hours; a late one half
+    an hour, so pacing that lands late shows soon after; a new due date reads it again."""
+
+    KEPT_IN_TIME_S = 6 * 60 * 60
+    KEPT_LATE_S = 30 * 60
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._read: tuple[date, date | None, float] | None = None  # due date, newest day, read at
+
+    def for_due_date(self, expected: date) -> date | None:
+        with self._lock:
+            now = self._clock()
+            if self._read is not None:
+                read_for, newest, read_at = self._read
+                in_time = newest is not None and newest >= expected
+                kept_s = self.KEPT_IN_TIME_S if in_time else self.KEPT_LATE_S
+                if read_for == expected and now - read_at < kept_s:
+                    return newest
+            day: date | None = PacingSnapshot.objects.aggregate(day=Max("through_day"))["day"]
+            self._read = (expected, day, now)
+            return day
+
+
+newest_pacing_day = NewestPacingDay()
+
+
 # It changes nothing, so the CSRF check has nothing to protect; exempt, another method gets the
 # API's JSON 405 rather than Django's CSRF page.
 @csrf_exempt
 def health(request: HttpRequest) -> JsonResponse:
     """Whether the app answers, its database with it, and whether the daily run's pacing is as new
-    as it should be by now. Public, for the watchdog outside Google Cloud: it names the release
-    and two days, and nothing of any client."""
+    as it should be by now. Public, for the uptime monitor and the watchdog outside Google Cloud:
+    it names the release and two days, and nothing of any client."""
     if request.method != "GET":
         response = _error(405, "use GET")
         response["Allow"] = "GET"
         return response
-    through = PacingSnapshot.objects.aggregate(day=Max("through_day"))["day"]
     expected = expected_through(timezone.now(), settings.ADSPEND_DATA_DUE, AGENCY_TIMEZONE)
+    through = newest_pacing_day.for_due_date(expected)
     fresh = through is not None and through >= expected
     response = JsonResponse(
         {

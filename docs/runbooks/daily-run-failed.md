@@ -1,7 +1,8 @@
 # The daily run failed, or the data is stale
 
-**You see:** the watchdog's issue says the data is stale, a run of `adspend-daily` shows as failed
-in Cloud Run, or the app's pacing still shows the day before yesterday.
+**You see:** UptimeRobot's e-mail or the watchdog's issue says the data is stale, a run of
+`adspend-daily` shows as failed in Cloud Run, or the app's pacing still shows the day before
+yesterday.
 
 **It means:** yesterday's pacing did not reach the app. The run did not start, failed while
 landing or building the models, or could not send the pacing to the app. No data is lost: every
@@ -54,3 +55,6 @@ The run succeeded, and the app says the data is in:
 ```sh
 python3 scripts/watchdog.py --url "$APP_URL" --check-only
 ```
+
+The health check keeps a late answer half an hour, so it can say stale for up to 30 minutes after
+the run has landed; UptimeRobot's next e-mail says when it is up again.
