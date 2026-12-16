@@ -15,6 +15,7 @@ import pytest
 from django.contrib.auth.models import Group, User
 
 from adspend.core.pacing import PacingRow, PacingStatus
+from adspend.web.api import views
 from adspend.web.clients.models import AdAccount, Client, MonthlyBudget
 from adspend.web.clients.roles import LEADS, MANAGERS, VIEWERS
 
@@ -75,6 +76,12 @@ def _user(username: str, role: str | None) -> User:
     if role:
         user.groups.add(Group.objects.get(name=role))
     return user
+
+
+@pytest.fixture(autouse=True)
+def fresh_health_reads(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The health check keeps the newest pacing day it read; no test may see another's database.
+    monkeypatch.setattr(views, "newest_pacing_day", views.NewestPacingDay())
 
 
 @pytest.fixture

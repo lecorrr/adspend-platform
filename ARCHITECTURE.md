@@ -26,7 +26,7 @@
 | `adspend.web.clients` | Clients with their contracts, ad accounts and monthly budgets, checked by the core's rules and by database constraints; the roles and who may manage which client. |
 | `adspend.web.pacing` | The daily pacing snapshots and the alerts, the rules that open, resolve and acknowledge them, the notices of their changes and the relay that delivers the notices to n8n. |
 | `adspend.web.assistant` | The assistant's conversations: each question with its answer and trace, the daily limits, and the service that asks Gemini through the MCP server. |
-| `adspend.web.api` | The job's API: the clients, budgets and contract terms out, a day's pacing in, and who may call it; and the public health the watchdog reads. |
+| `adspend.web.api` | The job's API: the clients, budgets and contract terms out, a day's pacing in, and who may call it; and the public health the uptime monitor and the watchdog read. |
 | `adspend.web.pages` | The signed-in pages: the dashboard, the alerts, the clients, the budget form and the assistant. |
 | `evals/` | The eval set, 53 questions with what a good answer does, and the accounts of the eval warehouse's clients. |
 | `n8n/` | The workflow that posts alert notices to Telegram, and the script that sets it up in n8n. |
@@ -350,6 +350,7 @@ flowchart LR
         tag[Release tag v*] --> workflow[Deploy workflow]
         watchdog[Watchdog, every morning] -- incident issue --> issues[Issues]
     end
+    uptime[UptimeRobot, every 5 minutes] -- GET /api/v1/health --> web
     subgraph gcp [Google Cloud project]
         wif[Workload Identity Federation]
         registry[(Artifact Registry)]
@@ -462,6 +463,10 @@ flowchart LR
   checks, enforced by rulesets; failures have runbooks and incidents postmortems; a watchdog
   outside Google Cloud reports a stopped project the next morning, for free.
   [ADR 9](docs/adr/0009-pull-requests-runbooks-and-a-watchdog.md) has the reasons.
+- **An uptime monitor for the alert.** UptimeRobot reads the public health every five minutes and
+  e-mails when it is not `ok`, because GitHub started the watchdog many hours late; the health
+  check keeps its answer, so the monitor does not keep Neon's compute awake.
+  [ADR 10](docs/adr/0010-an-uptime-monitor-for-the-morning-alert.md) has the reasons.
 
 ## Errors and retries
 

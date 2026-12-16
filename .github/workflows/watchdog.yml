@@ -2,9 +2,10 @@ name: Watchdog
 
 # Every morning, from outside Google Cloud: does the app answer, and is yesterday's data in? A
 # problem fails this workflow, so GitHub e-mails its owner, and opens an incident issue that links
-# the runbooks; the first healthy morning closes it. Outside Google Cloud on purpose, so it still
-# sees a project that has stopped altogether. Skipped until the variable GCP_WEB_URL exists:
-# docs/runbooks/README.md.
+# the runbooks; the first healthy run closes it. Outside Google Cloud on purpose, so it still sees
+# a project that has stopped altogether. GitHub has started it hours late, so the alert is the
+# uptime monitor's (docs/adr/0010-an-uptime-monitor-for-the-morning-alert.md). Skipped until the
+# variable GCP_WEB_URL exists: docs/runbooks/README.md.
 on:
   schedule:
     # 05:47 UTC: 07:47 in Kyiv in winter and 08:47 in summer, after the data is due at 07:30.

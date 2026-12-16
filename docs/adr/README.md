@@ -29,3 +29,4 @@ that the next person can tell whether the reasons still hold before changing it.
 | 7 | [An assistant that reads the warehouse through MCP, measured by evals](0007-assistant-through-mcp-measured-by-evals.md) | accepted | 2026-12-04 |
 | 8 | [Alerts to Telegram through n8n, from an outbox in the app](0008-alerts-to-telegram-through-n8n.md) | accepted | 2026-12-04 |
 | 9 | [Changes through pull requests, runbooks for failures, and a watchdog outside Google Cloud](0009-pull-requests-runbooks-and-a-watchdog.md) | accepted | 2026-12-11 |
+| 10 | [An uptime monitor outside GitHub and Google Cloud gives the morning alert](0010-an-uptime-monitor-for-the-morning-alert.md) | accepted | 2026-12-16 |

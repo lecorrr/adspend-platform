@@ -238,8 +238,8 @@ terraform -chdir=infra output -raw github_variables | gh variable set --env-file
 ```
 
 From now on a release builds both images, runs the migrations with the new one, deploys the app
-and then runs the daily job, and every morning the watchdog checks the app
-([docs/runbooks](../runbooks/README.md#the-watchdog)). If the release tag was pushed before these variables existed, run
+and then runs the daily job, and the uptime monitor and the watchdog check the app
+([docs/runbooks](../runbooks/README.md#the-uptime-monitor)). If the release tag was pushed before these variables existed, run
 the deploy again:
 
 ```sh
@@ -329,12 +329,13 @@ gcloud secrets versions destroy 1 --secret=adspend-settings
 
 ## Failure e-mails
 
-A run that fails shows as failed in the Cloud Run console. The watchdog
-([docs/runbooks](../runbooks/README.md#the-watchdog)) checks every morning from GitHub, for free,
-that the app answers and yesterday's data reached it, and opens an incident issue when not; it
-needs the repository variable `GCP_WEB_URL`, which the `github_variables` output sets once
-`web = true`. It also sees a project that has stopped altogether, as on
-[10 December](../postmortems/2026-12-10-billing-account-suspended.md).
+A run that fails shows as failed in the Cloud Run console. An uptime monitor at UptimeRobot
+([docs/runbooks](../runbooks/README.md#the-uptime-monitor)) checks every five minutes, for free,
+that the app answers and yesterday's data reached it, and e-mails when not. The watchdog
+([docs/runbooks](../runbooks/README.md#the-watchdog)) checks the same from GitHub and opens an
+incident issue; it needs the repository variable `GCP_WEB_URL`, which the `github_variables`
+output sets once `web = true`. Both are outside Google Cloud, so they also see a project that has
+stopped altogether, as on [10 December](../postmortems/2026-12-10-billing-account-suspended.md).
 
 Cloud Monitoring can e-mail as well when a task attempt of the job fails: set `alert_email` in
 `infra/terraform.tfvars` and apply. Google charges about $0.10 a month for the alert, which is

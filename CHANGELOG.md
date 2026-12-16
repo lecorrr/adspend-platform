@@ -5,12 +5,23 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- An uptime monitor at UptimeRobot reads `/api/v1/health` every five minutes and e-mails when
+  `"status": "ok"` is missing, because from 12 to 15 December GitHub started the watchdog's
+  scheduled runs 14 to 20 hours late
+  ([decision record 10](docs/adr/0010-an-uptime-monitor-for-the-morning-alert.md)). The runbooks
+  say how to set it up; the watchdog keeps the incident issue.
+
 ### Changed
 
+- `/api/v1/health` keeps the newest pacing day it read, six hours while it is in time and half an
+  hour while it is late, and reads it again when the due date moves on. A check every five
+  minutes would otherwise keep Neon's compute awake and use up its 100 free hours a month in about
+  four days.
 - The watchdog runs again two hours after its morning check, because GitHub may start a scheduled
-  run late or drop it when it is busy: its first scheduled run, on 12 December, was more than 40
-  minutes late. A second run that finds the same problem comments on the same incident, and one
-  that finds the app healthy again closes it.
+  run late or drop it when it is busy. A second run that finds the same problem comments on the
+  same incident, and one that finds the app healthy again closes it.
 - DuckDB 2.0, from 1.5, for the local warehouse, CI and the evals. dbt's models move from
   `analytics.analytics` to the file's main schema, `analytics.main`, as the landing file's tables
   are in `landing.main`: DuckDB 2 finds a schema named like its file ambiguous inside views, and

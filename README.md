@@ -59,9 +59,9 @@ says what was built when.
   records, a runbook per failure, blameless postmortems, an onboarding guide, a technical debt
   register and weekly Dependabot updates with a week's cooldown
   ([How it is run](#how-it-is-run)).
-- A watchdog outside Google Cloud: every morning a GitHub workflow asks the app's public
-  `/api/v1/health` whether it answers and yesterday's data is in, and opens an incident issue that
-  links the runbooks when not.
+- An uptime monitor and a watchdog outside Google Cloud: UptimeRobot asks the app's public
+  `/api/v1/health` every five minutes whether it answers and yesterday's data is in, and e-mails
+  when not; a GitHub workflow asks too and keeps an incident issue that links the runbooks.
 - A local fake of all four APIs with deterministic synthetic data, because sandbox ad
   accounts report no metrics. It can inject throttling and server errors.
 - Checks against the real sandboxes and Google Cloud with `make live`.
@@ -473,17 +473,19 @@ notes; pushing the tag deploys.
 | --- | --- |
 | A first day on the project | [docs/onboarding.md](docs/onboarding.md) |
 | The standard every change meets, and how releases are made | [CONTRIBUTING.md](CONTRIBUTING.md) |
-| Why it is built this way | [docs/adr](docs/adr/README.md), nine decision records |
+| Why it is built this way | [docs/adr](docs/adr/README.md), ten decision records |
 | Something broke | [docs/runbooks](docs/runbooks/README.md), a page for each failure |
 | What went wrong before, and what changed since | [docs/postmortems](docs/postmortems/README.md) |
 | What is known to be not right yet | [docs/tech-debt.md](docs/tech-debt.md) |
 
-Every morning at 05:47 UTC, and again two hours later, a GitHub workflow outside Google Cloud asks
-the app's `/api/v1/health` whether it answers and whether yesterday's data is in. When not, the
-workflow fails, so GitHub e-mails its owner, and it opens an incident issue that links the runbook
-to start from; the first healthy run closes it. Dependabot proposes updates every Monday for the Python
-packages, the actions, the base images, the local stack and the Terraform providers, taking only
-releases at least a week old; the base images are pinned by digest.
+Every five minutes an uptime monitor at UptimeRobot, outside Google Cloud and GitHub, asks the
+app's `/api/v1/health` whether it answers and whether yesterday's data is in, and e-mails when
+not. Every morning a GitHub workflow asks the same, and keeps an incident issue that links the
+runbook to start from; GitHub has been starting it many hours late, so the e-mail is the alert
+([decision record 10](docs/adr/0010-an-uptime-monitor-for-the-morning-alert.md)). Dependabot
+proposes updates every Monday for the Python packages, the actions, the base images, the local
+stack and the Terraform providers, taking only releases at least a week old; the base images are
+pinned by digest.
 
 ## Roadmap
 
