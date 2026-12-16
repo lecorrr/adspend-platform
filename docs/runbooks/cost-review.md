@@ -34,6 +34,8 @@ active, and a payment card expires.
 6. **The payment method.** Its expiry date, and that a backup method is set: an expired card
    stops the whole project even when nothing is owed
    ([postmortem](../postmortems/2026-12-10-billing-account-suspended.md)).
+7. **The restore drill**, in January, April, July and October: `make restore-drill`, as
+   [restore](restore.md) says, and its numbers in the log there.
 
 ## When something grows
 
