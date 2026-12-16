@@ -110,7 +110,7 @@ resource "google_cloud_run_v2_service" "web" {
           value_source {
             secret_key_ref {
               secret  = env.value
-              version = "latest"
+              version = local.secret_versions[env.value]
             }
           }
         }
@@ -126,6 +126,11 @@ resource "google_cloud_run_v2_service" "web" {
       launch_stage,
       template[0].containers[0].image,
     ]
+
+    precondition {
+      condition     = alltrue([for secret in values(local.web_service_secrets) : contains(keys(local.secret_versions), secret)])
+      error_message = "Each secret the app reads needs its version in infra/secrets.tf; docs/runbooks/secrets.md says how to find it."
+    }
   }
 
   depends_on = [
@@ -168,7 +173,7 @@ resource "google_cloud_run_v2_job" "web_migrate" {
             value_source {
               secret_key_ref {
                 secret  = env.value
-                version = "latest"
+                version = local.secret_versions[env.value]
               }
             }
           }
@@ -184,6 +189,11 @@ resource "google_cloud_run_v2_job" "web_migrate" {
       launch_stage,
       template[0].template[0].containers[0].image,
     ]
+
+    precondition {
+      condition     = alltrue([for secret in values(local.web_secrets) : contains(keys(local.secret_versions), secret)])
+      error_message = "Each secret the migration reads needs its version in infra/secrets.tf; docs/runbooks/secrets.md says how to find it."
+    }
   }
 
   depends_on = [

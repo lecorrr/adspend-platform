@@ -224,6 +224,13 @@ Django's key is 50 random characters or more, made and stored in one step:
 python3 -c 'import secrets; print(secrets.token_urlsafe(50), end="")' | gcloud secrets versions add adspend-web-secret-key --data-file=-
 ```
 
+The app reads each secret at the version that `infra/secrets.tf` names, and a new secret's first
+version is 1, as that file says. If either already had a version, name the one just added there:
+
+```sh
+gcloud secrets versions list adspend-web-database-url --filter=state=ENABLED --format='value(name.basename())'
+```
+
 ### The service
 
 Set `web = true` in `infra/terraform.tfvars`, then plan and apply as in step 5; the plan adds 4:
@@ -319,9 +326,11 @@ grep -E '^ADSPEND_(GOOGLE_ADS|META|TIKTOK)__' .env | gcloud secrets versions add
 gcloud secrets versions add adspend-accounts --data-file=config/accounts.toml
 ```
 
-Then set `mode = "live"` in `infra/terraform.tfvars` and apply again: the job mounts both
-secrets and its account may read them. After a token changes, add a new version and destroy the
-old one, because the free tier covers six active versions:
+Name both versions in `infra/secrets.tf`, `"adspend-settings" = 1` and `"adspend-accounts" = 1`
+for first versions, in a pull request. Then set `mode = "live"` in `infra/terraform.tfvars` and
+apply again: the job mounts both secrets at those versions and its account may read them. After
+a token changes, add a new version, name it there and apply, then destroy the old one, because
+the free tier covers six active versions ([secrets](../runbooks/secrets.md)):
 
 ```sh
 gcloud secrets versions destroy 1 --secret=adspend-settings

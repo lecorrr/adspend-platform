@@ -123,7 +123,7 @@ resource "google_cloud_run_v2_job" "daily" {
           secret {
             secret = volumes.value.secret
             items {
-              version = "latest"
+              version = local.secret_versions[volumes.value.secret]
               path    = volumes.value.file
             }
           }
@@ -140,6 +140,11 @@ resource "google_cloud_run_v2_job" "daily" {
       launch_stage,
       template[0].template[0].containers[0].image,
     ]
+
+    precondition {
+      condition     = alltrue([for mounted in values(local.mounted_secrets) : contains(keys(local.secret_versions), mounted.secret)])
+      error_message = "Each secret the job mounts in live mode needs its version in infra/secrets.tf; docs/runbooks/secrets.md says how to find it."
+    }
   }
 
   depends_on = [
