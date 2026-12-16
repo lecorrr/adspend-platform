@@ -360,7 +360,7 @@ why it is off by default, and it misses a run that never starts a task.
 | Cloud Storage | 5 GB in us-central1, us-east1 or us-west1 | A few MB a month |
 | Cloud Scheduler | 3 jobs per billing account | 1 |
 | Cloud Run services | 180,000 vCPU-seconds, 360,000 GiB-seconds and 2 million requests | The app's and the MCP server's requests: seconds of CPU a day at 1 vCPU and 512 MiB |
-| Secret Manager | 6 active versions and 10,000 accesses | The app's 2 versions, 2 more in live mode, 1 more with the assistant; a few accesses a day |
+| Secret Manager | 6 active versions and 10,000 accesses | The app's 2 versions, 2 more in live mode, 1 more with the assistant and 1 with alerts to Telegram; a few accesses a day |
 | Artifact Registry | 0.5 GB | Two versions of the job's image, about 300 MB each, and two of the app's, about 95 MB each, which share Python's layers with the job's; together they pass 0.5 GB by a few cents a month |
 | Neon (outside Google Cloud) | 1 GB of storage and 100 compute hours per project | A few MB, and minutes of compute a day |
 
