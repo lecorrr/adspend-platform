@@ -37,11 +37,12 @@ export APP_URL="$(terraform -chdir=infra output -raw web_url)"
 ## The watchdog
 
 [.github/workflows/watchdog.yml](../../.github/workflows/watchdog.yml) reads the app's
-`/api/v1/health` every morning at 05:47 UTC, 07:47 in Kyiv in winter and 08:47 in summer. When the
+`/api/v1/health` every morning at 05:47 UTC, 07:47 in Kyiv in winter and 08:47 in summer, and again
+two hours later, because GitHub may start a scheduled run late or drop it when it is busy. When the
 app does not answer, or yesterday's pacing is not in by 07:30 in Kyiv, the run fails, so GitHub
 e-mails the person who last changed its schedule, and it opens an issue labelled `incident` and
-`watchdog` that links the page to start from. While the problem lasts it comments on the same
-issue each morning, and the first healthy morning closes it.
+`watchdog` that links the page to start from. While the problem lasts each run comments on the same
+issue, and the first healthy run closes it.
 
 - Ask the app now: `python3 scripts/watchdog.py --url "$APP_URL" --check-only`.
 - Run the watchdog now, which also closes a fixed incident:

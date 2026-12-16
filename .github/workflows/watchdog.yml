@@ -9,6 +9,10 @@ on:
   schedule:
     # 05:47 UTC: 07:47 in Kyiv in winter and 08:47 in summer, after the data is due at 07:30.
     - cron: "47 5 * * *"
+    # And two hours later, because GitHub may start a scheduled run late or drop it when it is
+    # busy. A second run that finds the same problem comments on the same issue; one that finds
+    # the app healthy again closes it.
+    - cron: "47 7 * * *"
   workflow_dispatch:
 
 permissions:
