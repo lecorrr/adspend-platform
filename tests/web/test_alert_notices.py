@@ -22,7 +22,7 @@ from django.utils import timezone
 
 from adspend.core.pacing import PacingStatus, parse_pacing_document
 from adspend.web.clients.models import Client
-from adspend.web.config import AlertSettings
+from adspend.web.config import N8nAlerts
 from adspend.web.pacing import relay
 from adspend.web.pacing.alerts import receive_pacing
 from adspend.web.pacing.management.commands import relay_alerts
@@ -33,7 +33,7 @@ from tests.web.conftest import DAY, pacing_row
 
 URL = "http://n8n:5678/webhook/adspend-alerts"
 SECRET = "alerts-signing-key-for-tests-only-0123456789"
-ALERTS = AlertSettings(URL, SECRET)
+ALERTS = N8nAlerts(URL, SECRET)
 NOW = datetime(2026, 12, 2, 7, 0, tzinfo=UTC)
 NEXT_DAY = date(2026, 12, 3)
 WARNING = "\N{WARNING SIGN}\N{VARIATION SELECTOR-16}"
@@ -452,7 +452,7 @@ def test_the_command_once_fails_when_a_notice_was_not_delivered(kvitka: Client, 
     ],
 )
 def test_the_command_says_what_it_lacks(
-    alerts: AlertSettings | None, arguments: list[str], message: str
+    alerts: N8nAlerts | None, arguments: list[str], message: str
 ) -> None:
     with override_settings(ADSPEND_ALERTS=alerts), pytest.raises(CommandError, match=message):
         _command(*arguments)

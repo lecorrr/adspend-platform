@@ -47,8 +47,9 @@ class AssistantSettings:
 
 
 @dataclass(frozen=True, slots=True)
-class AlertSettings:
-    """Where the relay sends alert notices, n8n's webhook, and the key that signs them."""
+class N8nAlerts:
+    """Where the relay sends alert notices on this machine: n8n's webhook, and the key that
+    signs them."""
 
     url: str
     secret: str = field(repr=False)
@@ -162,9 +163,9 @@ class WebSettings(BaseSettings):
             daily_total=self.assistant_daily_total,
         )
 
-    def alerts(self) -> AlertSettings | None:
+    def alerts(self) -> N8nAlerts | None:
         secret = self.alerts_secret.get_secret_value()
-        return AlertSettings(self.alerts_url, secret) if secret else None
+        return N8nAlerts(self.alerts_url, secret) if secret else None
 
 
 def load_web_settings() -> WebSettings:

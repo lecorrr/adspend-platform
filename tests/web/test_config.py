@@ -9,7 +9,7 @@ from types import ModuleType
 import pytest
 
 from adspend.core.errors import ConfigError
-from adspend.web.config import AlertSettings, WebSettings, database_from_url, load_web_settings
+from adspend.web.config import N8nAlerts, WebSettings, database_from_url, load_web_settings
 from adspend.web.pacing.templatetags.display import kopecks, label, percent, share, uah
 
 KEY = "k" * 60
@@ -193,7 +193,7 @@ def test_the_signing_key_turns_the_alerts_on(monkeypatch: pytest.MonkeyPatch) ->
     in_docker = WebSettings(_env_file=None).alerts()
 
     assert off is None
-    assert local == AlertSettings("http://127.0.0.1:5678/webhook/adspend-alerts", "s" * 32)
+    assert local == N8nAlerts("http://127.0.0.1:5678/webhook/adspend-alerts", "s" * 32)
     assert in_docker is not None
     assert in_docker.url == "http://n8n:5678/webhook/adspend-alerts"
     assert "s" * 32 not in repr(in_docker)

@@ -16,7 +16,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import close_old_connections
 from django.utils import timezone
 
-from adspend.web.config import AlertSettings
+from adspend.web.config import N8nAlerts
 from adspend.web.pacing import relay
 
 
@@ -32,7 +32,7 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args: Any, **options: Any) -> None:
-        configured: AlertSettings | None = settings.ADSPEND_ALERTS
+        configured: N8nAlerts | None = settings.ADSPEND_ALERTS
         if configured is None:
             raise CommandError(
                 "alerts are not sent from here: set ADSPEND_WEB_ALERTS_URL and "
@@ -61,7 +61,7 @@ class Command(BaseCommand):
             for stop, handler in before.items():
                 signal.signal(stop, handler)
 
-    def _round(self, configured: AlertSettings, keep_going: Callable[[], bool]) -> relay.Relayed:
+    def _round(self, configured: N8nAlerts, keep_going: Callable[[], bool]) -> relay.Relayed:
         close_old_connections()
         with relay.http_client() as http:
             relayed = relay.relay(configured, http, timezone.now, keep_going)

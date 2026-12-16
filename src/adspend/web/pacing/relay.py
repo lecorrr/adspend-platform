@@ -24,7 +24,7 @@ from django.db import transaction
 from django.db.models import Exists, OuterRef
 
 from adspend import __version__
-from adspend.web.config import AlertSettings
+from adspend.web.config import N8nAlerts
 from adspend.web.pacing.models import AlertNotice
 
 log = logging.getLogger(__name__)
@@ -71,7 +71,7 @@ def http_client() -> httpx2.Client:
 
 
 def relay(
-    configured: AlertSettings,
+    configured: N8nAlerts,
     http: httpx2.Client,
     now: Callable[[], datetime],
     keep_going: Callable[[], bool] = lambda: True,
@@ -116,7 +116,7 @@ def claim(at: datetime) -> AlertNotice | None:
 
 
 def deliver(
-    notice: AlertNotice, configured: AlertSettings, http: httpx2.Client, now: Callable[[], datetime]
+    notice: AlertNotice, configured: N8nAlerts, http: httpx2.Client, now: Callable[[], datetime]
 ) -> Outcome:
     """Posts one claimed notice and records how it went."""
     token = sign(notice, configured.secret, now())
