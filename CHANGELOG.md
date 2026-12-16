@@ -5,6 +5,14 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- n8n 3.5, from 2.50, for the alerts to Telegram. n8n 3 encrypts credentials with a data key that
+  only its server makes, the first time it starts, and its one-off commands never make it, so
+  the setup's import of the signing key and the bot stopped with "No active encryption key
+  found" on a new volume. There the setup now starts n8n once, where only its own container
+  reaches it, waits until it is ready and stops it, then imports again.
+
 ## [0.8.0] - 2026-12-16
 
 The first week of running 0.7.0. GitHub started the watchdog's scheduled runs many hours late, so

@@ -86,8 +86,9 @@ make relay
 ```
 
 n8n's first start runs `n8n-setup`, which stores the key and the token as n8n credentials and
-publishes the workflow with the chat filled in. Its output says so, or names the setting that is
-missing:
+publishes the workflow with the chat filled in. On a new volume it starts n8n once before that,
+because n8n makes the key it encrypts credentials with only when it starts, so the very first
+start takes a little longer. Its output says what it did, or names the setting that is missing:
 
 ```sh
 docker compose --profile alerts logs n8n-setup

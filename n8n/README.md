@@ -12,7 +12,12 @@ sends it on to a Telegram chat.
   a failure anywhere comes back to the relay, which tries again later.
 - `setup.mjs` stores the signing key and the bot's token as n8n credentials, then imports the
   workflow with the chat filled in and publishes it. The compose file's `n8n-setup` service runs
-  it in n8n's own image before n8n starts, from the values in `.env`.
+  it in n8n's own image before n8n starts, from the values in `.env`. n8n 3 encrypts credentials
+  with a data key that only its server makes, the first time it starts, and its one-off commands
+  such as the imports never make it. So on a new volume, where the import says it has no key,
+  the setup starts n8n once on its container's loopback address, waits until n8n is ready and
+  stops it, then imports again. `N8N_SETUP_WAIT_S` is how long it waits for each, 180 seconds
+  unless set.
 
 Start it with `make n8n-up`, or with the app in Docker with `make alerts-up`. The editor is on
 http://127.0.0.1:5678; it asks for an owner account the first time, and shows each run there.
