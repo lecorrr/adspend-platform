@@ -1,15 +1,19 @@
-"""Delivering alert notices to n8n: the relay's half of the outbox.
+"""Delivering alert notices: the relay's half of the outbox.
 
 A notice waits in the database, written with the alert change it reports. The relay takes the
 next one that is due in a short transaction, and marks it as being delivered for a while, so a
-second relay leaves it alone. It then posts it to n8n's webhook outside any transaction, signed:
-the request carries a JWT (HS256) whose claims are the notice itself, and n8n's workflow checks
-the signature and reads nothing else. n8n answers once Telegram has the message.
+second relay leaves it alone. It then posts it outside any transaction, to one of two places:
 
-Anything but a 2xx answer is a failure, tried again after a wait that doubles each time, then
-given up and kept for the admin. Delivery is at least once: a relay stopped between n8n's answer
-and its own write sends that notice again. A notice waits for any earlier one about the same
-alert, so a resolution never arrives before its opening.
+- n8n's webhook, signed: the request carries a JWT (HS256) whose claims are the notice itself,
+  and n8n's workflow checks the signature and reads nothing else. n8n answers once Telegram has
+  the message.
+- Telegram's Bot API, where no n8n runs: the notice's text, already in Telegram's HTML, to the
+  one chat. The bot's token is part of the URL, so no message or log line here repeats the URL.
+
+Anything but a success is a failure, tried again after a wait that doubles each time, then given
+up and kept for the admin. Delivery is at least once: a relay stopped between the answer and its
+own write sends that notice again. A notice waits for any earlier one about the same alert, so a
+resolution never arrives before its opening.
 """
 
 import logging
@@ -24,13 +28,14 @@ from django.db import transaction
 from django.db.models import Exists, OuterRef
 
 from adspend import __version__
-from adspend.web.config import N8nAlerts
+from adspend.web.config import AlertChannel, N8nAlerts, TelegramAlerts
 from adspend.web.pacing.models import AlertNotice
 
 log = logging.getLogger(__name__)
 
 ISSUER = "adspend-web"
 # n8n answers when Telegram has; its Telegram node tries three times, a few seconds apart.
+# Telegram itself answers in well under a second.
 TIMEOUT = timedelta(seconds=30)
 # A notice being delivered is left alone this long; longer than any one attempt can take.
 LEASE = TIMEOUT + timedelta(minutes=1)
@@ -43,9 +48,9 @@ LONGEST_WAIT = timedelta(hours=1)
 
 class Outcome(StrEnum):
     SENT = "sent"
-    # n8n answered, but not with a success: this notice waits, the next one is tried.
+    # n8n or Telegram answered, but not with a success: this notice waits, the next one is tried.
     FAILED = "failed"
-    # n8n did not answer at all: the round stops, and the others wait without an attempt.
+    # Nothing answered at all: the round stops, and the others wait without an attempt.
     UNREACHABLE = "unreachable"
     GIVEN_UP = "given up"
 
@@ -71,13 +76,13 @@ def http_client() -> httpx2.Client:
 
 
 def relay(
-    configured: N8nAlerts,
+    configured: AlertChannel,
     http: httpx2.Client,
     now: Callable[[], datetime],
     keep_going: Callable[[], bool] = lambda: True,
 ) -> Relayed:
-    """Delivers every notice that is due, one at a time, until none is left, n8n is down, or
-    `keep_going` says to stop."""
+    """Delivers every notice that is due, one at a time, until none is left, the other side is
+    down, or `keep_going` says to stop."""
     counts = {outcome: 0 for outcome in Outcome}
     while keep_going() and (notice := claim(now())) is not None:
         outcome = deliver(notice, configured, http, now)
@@ -116,24 +121,67 @@ def claim(at: datetime) -> AlertNotice | None:
 
 
 def deliver(
-    notice: AlertNotice, configured: N8nAlerts, http: httpx2.Client, now: Callable[[], datetime]
+    notice: AlertNotice, configured: AlertChannel, http: httpx2.Client, now: Callable[[], datetime]
 ) -> Outcome:
     """Posts one claimed notice and records how it went."""
-    token = sign(notice, configured.secret, now())
+    match configured:
+        case N8nAlerts():
+            outcome, problem = _to_n8n(notice, configured, http, now())
+        case TelegramAlerts():
+            outcome, problem = _to_telegram(notice, configured, http)
+    if outcome is not Outcome.SENT:
+        return _failed(notice, problem, now(), outcome)
+    notice.sent_at = now()
+    notice.last_error = ""
+    notice.save(update_fields=["sent_at", "last_error"])
+    log.info("alert notice %d sent: %s", notice.pk, notice.event)
+    return Outcome.SENT
+
+
+def _to_n8n(
+    notice: AlertNotice, configured: N8nAlerts, http: httpx2.Client, at: datetime
+) -> tuple[Outcome, str]:
+    token = sign(notice, configured.secret, at)
     headers = {"Authorization": f"Bearer {token}", "User-Agent": f"adspend-web/{__version__}"}
     try:
         response = http.post(configured.url, json={}, headers=headers)
     except httpx2.HTTPError as e:
         problem = f"n8n could not be reached at {configured.url}: {str(e) or type(e).__name__}"
-        return _failed(notice, problem, now(), Outcome.UNREACHABLE)
+        return Outcome.UNREACHABLE, problem
     if response.is_success:
-        notice.sent_at = now()
-        notice.last_error = ""
-        notice.save(update_fields=["sent_at", "last_error"])
-        log.info("alert notice %d sent: %s", notice.pk, notice.event)
-        return Outcome.SENT
-    problem = f"n8n answered {response.status_code}: {response.text.strip()[:300]}"
-    return _failed(notice, problem, now(), Outcome.FAILED)
+        return Outcome.SENT, ""
+    return Outcome.FAILED, f"n8n answered {response.status_code}: {response.text.strip()[:300]}"
+
+
+def _to_telegram(
+    notice: AlertNotice, configured: TelegramAlerts, http: httpx2.Client
+) -> tuple[Outcome, str]:
+    text = notice.payload.get("text")
+    if not isinstance(text, str) or not text:
+        raise ValueError(f"alert notice {notice.pk} has no text to post")
+    message = {
+        "chat_id": configured.chat,
+        "text": text,
+        "parse_mode": "HTML",
+        "link_preview_options": {"is_disabled": True},
+    }
+    url = f"{configured.api_url}/bot{configured.token}/sendMessage"
+    try:
+        response = http.post(
+            url, json=message, headers={"User-Agent": f"adspend-web/{__version__}"}
+        )
+    except httpx2.HTTPError as e:
+        reason = (str(e) or type(e).__name__).replace(configured.token, "<token>")
+        return Outcome.UNREACHABLE, f"Telegram could not be reached: {reason}"
+    try:
+        answer = response.json()
+    except ValueError:
+        answer = None
+    if response.is_success and isinstance(answer, dict) and answer.get("ok") is True:
+        return Outcome.SENT, ""
+    said = answer.get("description") if isinstance(answer, dict) else None
+    detail = said if isinstance(said, str) and said else response.reason_phrase
+    return Outcome.FAILED, f"Telegram answered {response.status_code}: {detail[:300]}"
 
 
 def sign(notice: AlertNotice, secret: str, at: datetime) -> str:
