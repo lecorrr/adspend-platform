@@ -8,11 +8,11 @@ undo the leak.
 
 | Secret | Kept in | Read by | After the new value |
 | --- | --- | --- | --- |
-| `adspend-web-secret-key`, Django's key | Secret Manager | The app, when an instance starts | A new revision (below). Everyone is signed out |
-| `adspend-web-database-url` | Secret Manager; the password at Neon | The app and the migration | Reset the password at Neon, add the new URL, then a new revision |
-| `adspend-settings`, the platforms' tokens | Secret Manager | The job, at each run | Nothing: the next run reads it |
-| `adspend-accounts`, the accounts file | Secret Manager | The job, at each run | Nothing |
-| `adspend-gemini-api-key` | Secret Manager; the key at Google AI Studio | The app | A new revision, then delete the old key in AI Studio |
+| `adspend-web-secret-key`, Django's key | Secret Manager | The app | Its version, below. Everyone is signed out |
+| `adspend-web-database-url` | Secret Manager; the password at Neon | The app and the migration | Reset the password at Neon, add the new URL, then its version |
+| `adspend-settings`, the platforms' tokens | Secret Manager | The job, in live mode | Its version; the next run reads it |
+| `adspend-accounts`, the accounts file | Secret Manager | The job, in live mode | Its version |
+| `adspend-gemini-api-key` | Secret Manager; the key at Google AI Studio | The app | Its version, then delete the old key in AI Studio |
 | The ERPNext billing user's key | `data/erpnext-billing.env` or `.env` | `adspend bill` | `adspend erpnext setup --new-key` with the administrator's key; the old one stops at once |
 | The Telegram bot's token, the alerts' signing key | `.env` on the machine that runs n8n | n8n, the app and the relay | [docs/setup/alerts.md](../setup/alerts.md), "Changing the bot, the chat or the key"; revoke an old bot token with BotFather's `/revoke` |
 | GitHub | None: deploys use Workload Identity, the watchdog the workflow's own token | | |
@@ -39,21 +39,27 @@ Django's key needs no pasting:
 python3 -c 'import secrets; print(secrets.token_urlsafe(50), end="")' | gcloud secrets versions add adspend-web-secret-key --project="$PROJECT" --data-file=-
 ```
 
-## Make the app read it
+## Make the app and the jobs read it
 
-The app reads its secrets when an instance starts, and an unchanged service makes no new revision,
-so change something harmless; the new revision replaces every instance:
+They read each secret at the version that [infra/secrets.tf](../../infra/secrets.tf) names, never
+`latest`, so a new value changes nothing until that number changes. Change it to the new version
+in a pull request, and once it is merged, apply from `main`:
 
 ```sh
-gcloud run services update adspend-web --update-env-vars="SECRETS_READ_AT=$(date -u +%Y%m%dT%H%M%SZ)" --project="$PROJECT" --region="$REGION"
+terraform -chdir=infra apply
 ```
 
-The app ignores that variable, and Terraform removes it at its next apply, which is harmless. A new
-release does the same, since every deploy makes new revisions.
+The plan changes the service or the job that reads the secret, and the apply makes their new
+revisions, which read the new version and replace every instance. A release does not: it keeps
+the versions the last apply set. When a leak cannot wait for the pull request's checks, apply
+from its branch and merge it the same day, because an apply from a `main` without it would go
+back to the old version.
 
 ## Retire the old version
 
-Once the new one works, destroy the old version; the free tier holds six active ones:
+Once the new one works, destroy the old version; the free tier holds six active ones. A revision
+that still names it can no longer start, so a rollback past this change goes to a revision of
+the new version or comes with it:
 
 ```sh
 gcloud secrets versions list <secret> --project="$PROJECT"

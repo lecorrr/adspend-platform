@@ -637,8 +637,9 @@ each failure; these are the facts they build on.
 - Rolling back the app, the MCP server or the job: [rollback](docs/runbooks/rollback.md).
   Migrations are not undone; they only added what the old release ignores, and the next release
   takes the traffic back with `--to-latest`.
-- Secrets: the job reads the latest version at each run; the app reads its secrets when an
-  instance starts, so a new version needs a new revision ([secrets](docs/runbooks/secrets.md)).
+- Secrets: the app and the jobs read each one at the version `infra/secrets.tf` names, so a new
+  value reaches them through a pull request and an apply, which makes the new revisions
+  ([secrets](docs/runbooks/secrets.md)).
 - Billing a month: `adspend bill --dry-run` shows the statements, `adspend bill` writes the drafts.
   Running it again is safe. A month whose spend changed after its invoices were submitted shows
   `differs` for them; the difference is settled in ERPNext

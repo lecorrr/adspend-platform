@@ -15,6 +15,7 @@ tier. [docs/setup/google-cloud.md](../docs/setup/google-cloud.md) has the steps,
 | `assistant.tf` | The warehouse's MCP server and the Gemini key's secret. |
 | `deploy.tf` | The image registry and the GitHub identity provider. |
 | `iam.tf` | Every grant, for the five service accounts. |
+| `secrets.tf` | The version of each secret the app and the jobs read. |
 | `alerts.tf` | The budget and the optional failure alert. |
 | `outputs.tf` | The GitHub variables and the `.env` lines for local runs. |
 
@@ -26,4 +27,5 @@ Conventions:
   committed. The first `terraform init` on a machine may add that platform's `h1:` checksum;
   CI fails if `init` changes anything else in the file.
 - No secret value goes through Terraform: secrets are created empty and filled with `gcloud`.
+  Which version is read is named in `secrets.tf`, never `latest`.
 - The state lives in a versioned bucket made by hand before the first `init`.

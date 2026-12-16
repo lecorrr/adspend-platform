@@ -119,6 +119,9 @@ printf '%s' "$GEMINI_API_KEY" | gcloud secrets versions add adspend-gemini-api-k
 unset GEMINI_API_KEY
 ```
 
+The app reads the key at the version `infra/secrets.tf` names: add `"adspend-gemini-api-key" = 1`
+there, in a pull request, for the key's first version.
+
 ### The server and the app's settings
 
 Set `assistant = true` in `infra/terraform.tfvars`, then plan and apply as in

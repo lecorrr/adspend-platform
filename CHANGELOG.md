@@ -16,6 +16,11 @@ uses [semantic versioning](https://semver.org/).
 
 ### Changed
 
+- The app and the jobs read each secret at the version `infra/secrets.tf` names, no longer
+  `latest`. A new value reaches them through a pull request and an apply, which makes the new
+  revisions, instead of a forced revision that was easy to forget; a revision rolled back to
+  keeps the version it had. Each service and job checks at plan time that its secrets have a
+  version there.
 - n8n 3.5, from 2.50, for the alerts to Telegram. n8n 3 encrypts credentials with a data key that
   only its server makes, the first time it starts, and its one-off commands never make it, so
   the setup's import of the signing key and the bot stopped with "No active encryption key
