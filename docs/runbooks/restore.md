@@ -51,13 +51,15 @@ Once a quarter, at the cost review in January, April, July and October, and afte
 how the database is set up. `make restore-drill` reads every table of production in one
 snapshot, asks Neon's API for a branch of production as it was at that moment, and checks that
 the branch has the same tables and the same rows, the migrations among them. It times each step
-and deletes the branch. Production is only read, and the branch's compute runs a minute or two
-of the free 100 hours.
+and deletes the branch. Production is only read: its compute wakes for its usual five minutes,
+and the branch lives for less than one.
 
-1. A key for Neon's API: in Neon's console, **Account settings**, **API keys**. Where the
-   account has **Organization settings**, a key scoped to the project there is the safer choice:
-   it cannot delete the project. Keep the key in a password manager, not in `.env`.
-2. The project's ID in `.env` as `NEON_PROJECT_ID`, from the project's **Settings** page.
+1. A key for Neon's API that reaches this project only: in Neon's console, the organization's
+   **Settings**, **API keys**, **Create new API key**, with the scope **Project-scoped** and the
+   project `adspend`. It can change the project's branches but cannot delete the project. Neon
+   shows it once: keep it in a password manager, not in `.env`.
+2. The project's ID in `.env` as `NEON_PROJECT_ID`. The console shows it on the project's
+   overview page, under **Project**, and in the address of the project's pages.
 3. Give the key to this shell without it reaching the history, then run the drill:
 
    ```sh
@@ -75,3 +77,4 @@ drill, `unset NEON_API_KEY`, and add its numbers to the log below in a pull requ
 
 | Date | Tables, rows | Branch ready | Data read | Result |
 | --- | --- | --- | --- | --- |
+| 2026-12-16 | 22 tables, 259 rows | after 2.1 s | 5.0 s later, 7.0 s in all | The copy matched |

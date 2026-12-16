@@ -11,7 +11,8 @@ uses [semantic versioning](https://semver.org/).
   production in one snapshot, has Neon's API make a branch of production as it was at that
   moment, checks that the branch holds the same tables and rows, times each step and deletes the
   branch. [restore](docs/runbooks/restore.md) is the runbook for a real restore and for the
-  drill, once a quarter.
+  drill, once a quarter. The first drill, on 16 December, had its branch ready after 2.1 seconds
+  and read it 5 seconds later: 22 tables and 259 rows, every one the same as production's.
 
 ### Changed
 
