@@ -17,3 +17,5 @@ budget_amount = 5
 # clients_from_app = true         # the daily job takes the clients and budgets from the app
 # The assistant's page, after the Gemini key's secret has a value; docs/setup/assistant.md:
 # assistant = true
+# Alerts to Telegram, after the bot token's secret has a value; docs/setup/alerts.md:
+# alerts_telegram_chat = "-1001234567890"

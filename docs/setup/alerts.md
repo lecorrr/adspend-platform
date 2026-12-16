@@ -13,9 +13,11 @@ flowchart LR
     n8n --> telegram[Telegram chat]
 ```
 
-It runs where n8n runs, on this machine in Docker; the app on Google Cloud keeps its alerts on
-its pages. [Decision record 8](../adr/0008-alerts-to-telegram-through-n8n.md) explains why, and
-[n8n/](../../n8n) holds the workflow and its setup.
+It runs where n8n runs, on this machine in Docker.
+[Decision record 8](../adr/0008-alerts-to-telegram-through-n8n.md) explains why, and
+[n8n/](../../n8n) holds the workflow and its setup. On Google Cloud there is no n8n: the app
+posts to Telegram itself when the daily run asks, as [On Google Cloud](#on-google-cloud) below
+sets up.
 
 A message reads like this:
 
@@ -123,13 +125,70 @@ docker compose --profile alerts up --detach --wait --force-recreate n8n
 A new key also has to reach the app and the relay: restart `make web` and `make relay`, or run
 `make alerts-up` again.
 
+## On Google Cloud
+
+No n8n runs there. The app posts its notices to Telegram's Bot API itself, when the daily run
+asks it to right after sending the day's pacing. While some wait, the run asks again after 1, 2
+and 4 minutes, and a notice still waiting fails the run
+([decision record 11](../adr/0011-cloud-alerts-straight-to-telegram.md)):
+
+```mermaid
+flowchart LR
+    job[The daily run] -- pacing --> app[The app: alerts open and resolve]
+    app -- notice, same transaction --> outbox[(Notices)]
+    job -- then: deliver what is due --> relay[The app's relay, in that request]
+    outbox --> relay
+    relay -- sendMessage --> telegram[Telegram chat]
+```
+
+A bot of its own keeps the cloud's messages apart from this machine's: make one and find its
+chat as in [step 1](#1-a-bot-and-its-chat). The commands use `$PROJECT` and `$REGION`, set as in
+[docs/runbooks](../runbooks/README.md#before-you-start).
+
+1. If Terraform has not been applied since 0.9.0, plan and apply it first. Expect 1 to add: the
+   bot token's secret, `adspend-alerts-telegram-token`, empty.
+2. Give it the token without the token reaching the shell's history. `read` waits for you to
+   paste it and press Enter, and shows nothing:
+
+   ```sh
+   read -rs BOT_TOKEN
+   ```
+
+   ```sh
+   printf '%s' "$BOT_TOKEN" | gcloud secrets versions add adspend-alerts-telegram-token --project="$PROJECT" --data-file=-
+   ```
+
+   ```sh
+   unset BOT_TOKEN
+   ```
+
+   The app reads the token at the version `infra/secrets.tf` names: add
+   `"adspend-alerts-telegram-token" = 1` there, in a pull request, for the token's first version.
+3. Set the chat in `infra/terraform.tfvars`, `alerts_telegram_chat = "<the chat's number>"`,
+   then plan and apply. Expect 1 to add, the app's right to read the token, and 1 to change, the
+   app's service, which now has the chat and the token. The app reads the token when it starts,
+   which is why the secret's value comes first.
+4. The first message comes with the next alert that opens or resolves. To see one now, set
+   Kvitka Flowers' budget for this month to 100,000 in the app, as in [step 4](#4-see-it-work),
+   and run the job, which sends the same day's pacing again:
+
+   ```sh
+   gcloud run jobs execute adspend-daily --project="$PROJECT" --region="$REGION" --wait
+   ```
+
+   Its log (Cloud Run, Jobs, `adspend-daily`) has `ok   alerts: 1 delivered`, and the chat has
+   the message. Set the budget back to 650,000 and run the job again for the resolution.
+
+Without `alerts_telegram_chat` the app keeps its alerts on its pages, as before.
+
 ## When a message does not arrive
 
-The relay prints a line for every round that sent or failed something, and the admin keeps the
-last error of each notice. A notice that fails waits 30 seconds, then twice as long each time,
-and is given up after eight tries.
+The relay prints a line for every round that sent or failed something, on Google Cloud the
+daily run's log has the alerts' line, and the admin keeps the last error of each notice. A
+notice that fails waits 30 seconds, then twice as long each time, and is given up after eight
+tries.
 
-| The relay or the admin says | What it means |
+| The relay, the daily run or the admin says | What it means |
 | --- | --- |
 | Nothing at all | The app has no `ADSPEND_WEB_ALERTS_SECRET`, so it keeps no notices, or the relay is not running. |
 | n8n could not be reached | n8n is not running: `make n8n-up`, or `docker compose --profile alerts ps`. |
@@ -137,3 +196,7 @@ and is given up after eight tries.
 | n8n answered 403: jwt expired | The machine's clock is off by minutes; a token is valid for five. |
 | n8n answered 404 | The workflow is not published: read `n8n-setup`'s log. |
 | n8n answered 500 | Telegram refused the message: a wrong chat number, a bot that is not in the group or was blocked, or a wrong token. n8n's editor shows the run with Telegram's answer. |
+| Telegram answered 400: Bad Request: chat not found | On Google Cloud: `alerts_telegram_chat` is not a chat this bot is in. |
+| Telegram answered 401: Unauthorized | On Google Cloud: the token was revoked or mistyped: a new version of `adspend-alerts-telegram-token` ([secrets](../runbooks/secrets.md)). |
+| Telegram answered 403: Forbidden: … | On Google Cloud: the bot was removed from the group, blocked in its private chat, or is not in the channel: add it again, or start it again. |
+| Telegram could not be reached | On Google Cloud: Telegram or Google's network was down; the next day's run tries again. |

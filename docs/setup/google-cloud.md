@@ -21,6 +21,7 @@ for a Linux machine.
 | Secrets `adspend-settings` and `adspend-accounts` | The platform tokens and the accounts file for live mode. Terraform creates them empty. |
 | Secrets `adspend-web-database-url` and `adspend-web-secret-key` | The app's database address and its Django key. Terraform creates them empty. |
 | Secret `adspend-gemini-api-key` | The Gemini key for the app's assistant. Terraform creates it empty. |
+| Secret `adspend-alerts-telegram-token` | The bot that posts the app's alerts to Telegram, with `alerts_telegram_chat`: [docs/setup/alerts.md](alerts.md#on-google-cloud). Terraform creates it empty. |
 | Service accounts `adspend-job`, `adspend-scheduler`, `adspend-web`, `adspend-mcp`, `adspend-deploy` | One identity per task, each with the least it needs; [infra/iam.tf](../../infra/iam.tf) lists every grant. |
 | Workload identity pool `github` | Lets the release workflows of this repository act as `adspend-deploy` for an hour. |
 | Budget | E-mails the billing account's administrators at 50 %, 90 % and 100 % of the monthly amount, and when the month's forecast passes it. |

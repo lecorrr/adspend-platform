@@ -11,7 +11,7 @@ tier. [docs/setup/google-cloud.md](../docs/setup/google-cloud.md) has the steps,
 | `main.tf` | The APIs and shared values. |
 | `storage.tf` | The raw bucket and the two datasets. |
 | `job.tf` | The job, its schedule, its secrets and its environment. |
-| `web.tf` | The app's service, its migration job and its two secrets. |
+| `web.tf` | The app's service, its migration job, its secrets and the alerts' bot token. |
 | `assistant.tf` | The warehouse's MCP server and the Gemini key's secret. |
 | `deploy.tf` | The image registry and the GitHub identity provider. |
 | `iam.tf` | Every grant, for the five service accounts. |

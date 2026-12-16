@@ -5,6 +5,7 @@ that. Each returns its report; printing it is the caller's job."""
 
 import logging
 import os
+import time
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import closing
 from dataclasses import dataclass
@@ -16,7 +17,7 @@ import httpx
 
 from adspend import wiring
 from adspend.connectors import erpnext_setup
-from adspend.connectors.app import AppApi, PacingReceipt
+from adspend.connectors.app import AlertDelivery, AppApi, PacingReceipt
 from adspend.connectors.nbu import NbuRates
 from adspend.core.accounts import all_accounts
 from adspend.core.billing import (
@@ -69,6 +70,24 @@ class Published:
     rows: int = 0
     receipt: PacingReceipt | None = None
     error: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Delivered:
+    """What became of the alerts the app was asked to deliver, over all the requests."""
+
+    last: AlertDelivery | None = None
+    sent: int = 0
+    given_up: int = 0
+    error: str | None = None
+
+
+# The waits before the daily run asks again while notices wait: each at least the relay's own
+# wait after that many failed attempts (30 s, then twice as long), so each request finds them
+# due. Seven minutes in all, and only when something failed.
+DELIVERY_RETRY_WAITS_S = (60.0, 120.0, 240.0)
+# How the run waits between them; the tests replace it.
+pause = time.sleep
 
 
 @dataclass(frozen=True, slots=True)
@@ -177,6 +196,35 @@ def publish_pacing(settings: Settings, through_day: date) -> Published:
         log.error("pacing through %s was not sent: %s", through_day, e)
         return Published(through_day, error=str(e))
     return Published(through_day, rows=len(rows), receipt=receipt)
+
+
+def deliver_alerts(settings: Settings) -> Delivered:
+    """Asks the app to deliver the alert notices the pacing just opened or resolved, and asks
+    again a few times while some wait; the next day's run tries what still waits."""
+    answers: list[AlertDelivery] = []
+
+    def ask() -> AlertDelivery:
+        answers.append(_from_app(settings, lambda api: api.deliver_alerts()))
+        return answers[-1]
+
+    try:
+        delivery = ask()
+        for wait_s in DELIVERY_RETRY_WAITS_S:
+            if not delivery.delivering or delivery.waiting == 0:
+                break
+            pause(wait_s)
+            delivery = ask()
+    except ConnectorError as e:
+        log.error("the app was not asked to deliver its alerts: %s", e)
+        error: str | None = str(e)
+    else:
+        error = None
+    return Delivered(
+        last=answers[-1] if answers else None,
+        sent=sum(answer.sent for answer in answers),
+        given_up=sum(answer.given_up for answer in answers),
+        error=error,
+    )
 
 
 def _from_app[T](settings: Settings, call: Callable[[AppApi], Awaitable[T]]) -> T:

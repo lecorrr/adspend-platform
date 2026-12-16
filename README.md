@@ -239,8 +239,9 @@ make web               # the migrations, the demo clients, then the app on http:
 `uv run adspend daily`. `make web-up` runs the app in its own image instead, as Cloud Run does.
 
 The job's API is under `/api/v1/`: `GET clients` and `GET budgets` in the files' shape, `GET
-billing-terms` with every client's contract, and `PUT pacing/<day>` with the pacing through that
-day. It accepts a Google identity token from the job's service account, or locally the token the
+billing-terms` with every client's contract, `PUT pacing/<day>` with the pacing through that
+day, and `POST alerts/deliver`, which delivers the alerts that pacing opened or resolved where
+the app sends them on. It accepts a Google identity token from the job's service account, or locally the token the
 app was given; it sets no cookies. One route is public, `GET health`, for the watchdog: it names
 the release, the newest day the app has pacing for, and the day it should have by now, which is
 yesterday from 07:30 in Kyiv (`ADSPEND_WEB_DATA_DUE`), and nothing of any client.
@@ -316,7 +317,9 @@ make alerts-up    # the app, n8n with its workflow, and the relay, in Docker
 ```
 
 [docs/setup/alerts.md](docs/setup/alerts.md) makes the bot, finds the chat and covers what each
-failure means. The app on Google Cloud keeps its alerts on its pages.
+failure means. On Google Cloud no n8n runs: given a chat and a bot's token, the app posts the
+notices to Telegram itself when the daily run asks, right after it sends the day's pacing
+([decision record 11](docs/adr/0011-cloud-alerts-straight-to-telegram.md)).
 
 ## Commands
 
@@ -416,8 +419,10 @@ The app reads its own settings, which the pipeline never sees:
 | `ADSPEND_WEB_GEMINI_MODEL`, `ADSPEND_WEB_GEMINI_THINKING` | `gemini-3.5-flash-lite`, `low` | As for the command line. |
 | `ADSPEND_WEB_ASSISTANT_DAILY_QUESTIONS` | `30` | Questions a day for each person, from midnight in Kyiv. |
 | `ADSPEND_WEB_ASSISTANT_DAILY_TOTAL` | `150` | Questions a day for everyone together. |
-| `ADSPEND_WEB_ALERTS_SECRET` |  | The key, 32 characters or more, that signs alert notices; it turns the alerts to Telegram on. |
+| `ADSPEND_WEB_ALERTS_SECRET` |  | The key, 32 characters or more, that signs alert notices to n8n; it turns the alerts to Telegram through n8n on. |
 | `ADSPEND_WEB_ALERTS_URL` | `http://127.0.0.1:5678/webhook/adspend-alerts` | n8n's webhook for the notices. |
+| `ADSPEND_WEB_ALERTS_TELEGRAM_TOKEN`, `ADSPEND_WEB_ALERTS_TELEGRAM_CHAT` |  | A bot's token and its chat, a number or a channel's `@name`: the notices go to Telegram straight, as on Google Cloud. Instead of `ADSPEND_WEB_ALERTS_SECRET`, never with it. |
+| `ADSPEND_WEB_ALERTS_TELEGRAM_URL` | `https://api.telegram.org` | Telegram's Bot API; a test points it at a fake. |
 | `ADSPEND_WEB_DATA_DUE` | `07:30` | By when, in Kyiv, yesterday's pacing should be in; after it, `/api/v1/health` calls the data stale. |
 
 n8n's setup reads `ADSPEND_TELEGRAM_BOT_TOKEN` and `ADSPEND_TELEGRAM_CHAT_ID` from `.env`

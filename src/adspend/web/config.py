@@ -1,8 +1,9 @@
 """The app's configuration from the environment and .env, validated before Django starts.
 
-Every variable starts with ADSPEND_WEB_. The secrets, the Django key, the database URL and the
-Gemini key, come from Secret Manager on Cloud Run; nothing here has a default that would work in
-production by accident. The alerts' signing key is set only where n8n runs, on this machine.
+Every variable starts with ADSPEND_WEB_. The secrets, the Django key, the database URL, the
+Gemini key and the alerts' bot token, come from Secret Manager on Cloud Run; nothing here has a
+default that would work in production by accident. Alerts go to n8n where it runs, on this
+machine, with the key that signs them, or straight to Telegram with a bot's token; never both.
 """
 
 import re
@@ -11,7 +12,7 @@ from datetime import time
 from typing import Annotated, Any
 from urllib.parse import parse_qsl, unquote, urlsplit
 
-from pydantic import Field, SecretStr, ValidationError, field_validator
+from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from adspend.assistant.config import DEFAULT_MODEL, GeminiConfig, Thinking
@@ -28,6 +29,11 @@ _SERVICE_URL = re.compile(
 _SERVICE_URL_RULE = "https://, or plain HTTP to localhost, 127.0.0.1 or a private service name"
 # The webhook of the n8n that `make n8n-up` runs on this machine.
 LOCAL_N8N_WEBHOOK = "http://127.0.0.1:5678/webhook/adspend-alerts"
+TELEGRAM_API = "https://api.telegram.org"
+# What BotFather gives a bot, and the chats it can post to: a number (a group's is negative) or a
+# public channel's @name.
+_BOT_TOKEN = re.compile(r"\d+:[A-Za-z0-9_-]+")
+_CHAT = re.compile(r"-?\d+|@[A-Za-z0-9_]{5,}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,11 +53,25 @@ class AssistantSettings:
 
 
 @dataclass(frozen=True, slots=True)
-class AlertSettings:
-    """Where the relay sends alert notices, n8n's webhook, and the key that signs them."""
+class N8nAlerts:
+    """Where the relay sends alert notices on this machine: n8n's webhook, and the key that
+    signs them."""
 
     url: str
     secret: str = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class TelegramAlerts:
+    """Where the relay sends alert notices on Google Cloud: one chat, by a bot of its own. The
+    token is part of every URL the bot calls, so it is kept out of the repr as well."""
+
+    chat: str
+    token: str = field(repr=False)
+    api_url: str = TELEGRAM_API
+
+
+type AlertChannel = N8nAlerts | TelegramAlerts
 
 
 class WebSettings(BaseSettings):
@@ -98,6 +118,11 @@ class WebSettings(BaseSettings):
     # without it the alerts stay on the app's pages, as on Cloud Run.
     alerts_secret: SecretStr = SecretStr("")
     alerts_url: str = LOCAL_N8N_WEBHOOK
+    # Or straight to Telegram, where no n8n runs, as on Cloud Run: the bot's token turns them on,
+    # and they go to the one chat named here. The address is Telegram's but for the tests.
+    alerts_telegram_token: SecretStr = SecretStr("")
+    alerts_telegram_chat: str = ""
+    alerts_telegram_url: str = TELEGRAM_API
     # By when, in Kyiv, the daily run's pacing for yesterday should be in. The run starts at
     # 06:17 (infra's schedule) and takes minutes; /api/v1/health calls the data stale after this.
     data_due: time = time(7, 30)
@@ -144,6 +169,43 @@ class WebSettings(BaseSettings):
             raise ValueError("the alerts' signing key has at least 32 characters")
         return value
 
+    @field_validator("alerts_telegram_token")
+    @classmethod
+    def _bot_token(cls, value: SecretStr) -> SecretStr:
+        if value.get_secret_value() and not _BOT_TOKEN.fullmatch(value.get_secret_value()):
+            raise ValueError("the bot's token is the one BotFather gave it, such as 123456:AA...")
+        return value
+
+    @field_validator("alerts_telegram_chat")
+    @classmethod
+    def _chat(cls, value: str) -> str:
+        if value and not _CHAT.fullmatch(value):
+            raise ValueError("the chat is its number (a group's is negative) or a channel's @name")
+        return value
+
+    @field_validator("alerts_telegram_url")
+    @classmethod
+    def _telegram_url(cls, value: str) -> str:
+        if not _SERVICE_URL.fullmatch(value):
+            raise ValueError(f"Telegram's API is {_SERVICE_URL_RULE}")
+        return value.rstrip("/")
+
+    @model_validator(mode="after")
+    def _one_alert_channel(self) -> "WebSettings":
+        n8n = bool(self.alerts_secret.get_secret_value())
+        telegram = bool(self.alerts_telegram_token.get_secret_value())
+        if n8n and telegram:
+            raise ValueError(
+                "alerts go to n8n or to Telegram, not both: set ADSPEND_WEB_ALERTS_SECRET or "
+                "ADSPEND_WEB_ALERTS_TELEGRAM_TOKEN"
+            )
+        if telegram != bool(self.alerts_telegram_chat):
+            raise ValueError(
+                "alerts to Telegram need both ADSPEND_WEB_ALERTS_TELEGRAM_TOKEN and "
+                "ADSPEND_WEB_ALERTS_TELEGRAM_CHAT"
+            )
+        return self
+
     @field_validator("data_due")
     @classmethod
     def _data_due(cls, value: time) -> time:
@@ -162,9 +224,13 @@ class WebSettings(BaseSettings):
             daily_total=self.assistant_daily_total,
         )
 
-    def alerts(self) -> AlertSettings | None:
-        secret = self.alerts_secret.get_secret_value()
-        return AlertSettings(self.alerts_url, secret) if secret else None
+    def alerts(self) -> AlertChannel | None:
+        """Where alert notices go, or None when they stay on the app's pages."""
+        if secret := self.alerts_secret.get_secret_value():
+            return N8nAlerts(self.alerts_url, secret)
+        if token := self.alerts_telegram_token.get_secret_value():
+            return TelegramAlerts(self.alerts_telegram_chat, token, self.alerts_telegram_url)
+        return None
 
 
 def load_web_settings() -> WebSettings:
@@ -176,6 +242,9 @@ def load_web_settings() -> WebSettings:
 
 
 def _problem(location: tuple[int | str, ...], message: str) -> str:
+    # A rule across settings has no location; its message names the variables itself.
+    if not location:
+        return message.removeprefix("Value error, ")
     return f"ADSPEND_WEB_{'__'.join(str(part) for part in location).upper()}: {message}"
 
 

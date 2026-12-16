@@ -1,6 +1,6 @@
 """The API's endpoints: the clients, the budgets and the contract terms the jobs read, the day's
-pacing the daily job sends, and the health the watchdog reads. Each answers JSON, errors
-included: {"error": "..."}."""
+pacing the daily job sends and the alerts it then asks the app to deliver, and the health the
+watchdog reads. Each answers JSON, errors included: {"error": "..."}."""
 
 import json
 import logging
@@ -28,12 +28,17 @@ from adspend.web.api.documents import (
     budgets_document,
     clients_document,
 )
+from adspend.web.pacing import relay
 from adspend.web.pacing.alerts import receive_pacing
-from adspend.web.pacing.models import PacingSnapshot
+from adspend.web.pacing.models import AlertNotice, PacingSnapshot
 
 log = logging.getLogger(__name__)
 
 type ApiView = Callable[..., JsonResponse]
+
+# How long one call delivers alert notices before it answers. Cloud Run ends a request after 60
+# seconds, and the attempt in flight at the end may still take the relay's whole timeout.
+DELIVERY_BUDGET_S = 20.0
 
 
 def _error(status: int, message: str) -> JsonResponse:
@@ -181,5 +186,38 @@ def pacing(request: HttpRequest, day: str) -> JsonResponse:
                 "resolved": received.resolved,
                 "open": received.open,
             },
+        }
+    )
+
+
+@api("POST")
+def deliver_alerts(request: HttpRequest) -> JsonResponse:
+    """Delivers the alert notices that are due, for the daily run that has just sent its pacing:
+    on Cloud Run no relay runs beside the app. It answers how many went, how many still wait,
+    and the last problem of the oldest one waiting, or else of the one given up last."""
+    configured = settings.ADSPEND_ALERTS
+    if configured is None:
+        return JsonResponse(
+            {"delivering": False, "sent": 0, "given_up": 0, "waiting": 0, "problem": ""}
+        )
+    deadline = time.monotonic() + DELIVERY_BUDGET_S
+    with relay.http_client() as http:
+        relayed = relay.relay(configured, http, timezone.now, lambda: time.monotonic() < deadline)
+    waiting = AlertNotice.objects.filter(sent_at__isnull=True, gave_up_at__isnull=True)
+    count = waiting.count()
+    troubled = waiting.exclude(last_error="").order_by("pk").first()
+    if troubled is None and relayed.given_up:
+        given_up = AlertNotice.objects.filter(gave_up_at__isnull=False)
+        troubled = given_up.order_by("-gave_up_at", "-pk").first()
+    log.info(
+        "alert notices: %d sent, %d given up, %d waiting", relayed.sent, relayed.given_up, count
+    )
+    return JsonResponse(
+        {
+            "delivering": True,
+            "sent": relayed.sent,
+            "given_up": relayed.given_up,
+            "waiting": count,
+            "problem": troubled.last_error if troubled else "",
         }
     )

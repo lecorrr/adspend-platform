@@ -1,7 +1,10 @@
 """Alert notices: what each says, that they are kept only where alerts are sent on, and how the
-relay delivers them to n8n, signed, in order, once, and again after a failure."""
+relay delivers them, to n8n signed or straight to Telegram, in order, once, and again after a
+failure."""
 
 import io
+import json
+import logging
 import os
 import signal
 import threading
@@ -21,8 +24,9 @@ from django.test import override_settings
 from django.utils import timezone
 
 from adspend.core.pacing import PacingStatus, parse_pacing_document
+from adspend.web.api import views
 from adspend.web.clients.models import Client
-from adspend.web.config import AlertSettings
+from adspend.web.config import N8nAlerts, TelegramAlerts
 from adspend.web.pacing import relay
 from adspend.web.pacing.alerts import receive_pacing
 from adspend.web.pacing.management.commands import relay_alerts
@@ -33,7 +37,7 @@ from tests.web.conftest import DAY, pacing_row
 
 URL = "http://n8n:5678/webhook/adspend-alerts"
 SECRET = "alerts-signing-key-for-tests-only-0123456789"
-ALERTS = AlertSettings(URL, SECRET)
+ALERTS = N8nAlerts(URL, SECRET)
 NOW = datetime(2026, 12, 2, 7, 0, tzinfo=UTC)
 NEXT_DAY = date(2026, 12, 3)
 WARNING = "\N{WARNING SIGN}\N{VARIATION SELECTOR-16}"
@@ -406,6 +410,223 @@ def test_relays_claiming_at_the_same_moment_take_each_notice_once() -> None:
     assert AlertNotice.objects.filter(attempts=1).count() == 3
 
 
+# Straight to Telegram
+
+BOT_TOKEN = "1234567890:AAtests-only-bot-token-tests-only"
+CHAT = "-1001234567890"
+TELEGRAM = TelegramAlerts(CHAT, BOT_TOKEN, "https://api.telegram.org")
+
+
+class BotApi:
+    """Telegram's Bot API: records each request, and answers from a list, the last repeated."""
+
+    def __init__(self, *answers: httpx2.Response | Exception) -> None:
+        self.answers = list(answers) or [httpx2.Response(200, json={"ok": True, "result": {}})]
+        self.requests: list[httpx2.Request] = []
+
+    def handle(self, request: httpx2.Request) -> httpx2.Response:
+        self.requests.append(request)
+        answer = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    def relay(self, at: datetime, channel: TelegramAlerts = TELEGRAM) -> relay.Relayed:
+        with httpx2.Client(transport=httpx2.MockTransport(self.handle)) as http:
+            return relay.relay(channel, http, lambda: at)
+
+
+def test_a_due_notice_goes_to_the_chat_in_telegrams_html(kvitka: Client) -> None:
+    _over(kvitka)
+    bot = BotApi()
+
+    relayed = bot.relay(NOW + timedelta(seconds=5))
+
+    (notice,) = _notices()
+    (request,) = bot.requests
+    assert relayed == relay.Relayed(sent=1)
+    assert notice.sent_at == NOW + timedelta(seconds=5)
+    assert (request.method, str(request.url)) == (
+        "POST",
+        f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage",
+    )
+    assert json.loads(request.content) == {
+        "chat_id": CHAT,
+        "text": notice.payload["text"],
+        "parse_mode": "HTML",
+        "link_preview_options": {"is_disabled": True},
+    }
+
+
+REFUSED = httpx2.Response(
+    400, json={"ok": False, "error_code": 400, "description": "Bad Request: chat not found"}
+)
+
+
+@pytest.mark.parametrize(
+    ("answer", "outcome", "problem"),
+    [
+        (REFUSED, relay.Relayed(waiting=1), "Telegram answered 400: Bad Request: chat not found"),
+        (
+            httpx2.Response(502, text="<html>Bad Gateway</html>"),
+            relay.Relayed(waiting=1),
+            "Telegram answered 502: Bad Gateway",
+        ),
+        (
+            httpx2.Response(200, json={"ok": False, "description": "Forbidden: bot was kicked"}),
+            relay.Relayed(waiting=1),
+            "Telegram answered 200: Forbidden: bot was kicked",
+        ),
+        (
+            httpx2.ConnectError(f"cannot reach https://api.telegram.org/bot{BOT_TOKEN}/x"),
+            relay.Relayed(waiting=1),
+            "Telegram could not be reached: cannot reach https://api.telegram.org/bot<token>/x",
+        ),
+    ],
+)
+def test_telegrams_refusal_is_kept_in_its_words_and_never_with_the_token(
+    kvitka: Client,
+    caplog: pytest.LogCaptureFixture,
+    answer: httpx2.Response | Exception,
+    outcome: relay.Relayed,
+    problem: str,
+) -> None:
+    _over(kvitka)
+
+    relayed = BotApi(answer).relay(NOW)
+
+    notice = AlertNotice.objects.get()
+    assert relayed == outcome
+    assert notice.last_error == problem
+    assert notice.next_attempt_at == NOW + relay.FIRST_WAIT
+    # Nothing logged repeats the URL, the HTTP client's own line for each request included.
+    assert caplog.records
+    assert BOT_TOKEN not in caplog.text
+
+
+def test_the_http_clients_request_lines_are_not_logged() -> None:
+    assert not logging.getLogger("httpx2").isEnabledFor(logging.INFO)
+    assert not logging.getLogger("httpx").isEnabledFor(logging.INFO)
+
+
+def test_what_the_relay_posts_is_what_telegram_takes(kvitka: Client, manager: User) -> None:
+    """Against the fake Telegram that CI's alerts job uses, which parses the HTML as Telegram
+    does: a name with markup in it, and an opening and its resolution, in order."""
+    fake_telegram = load_script("fake_telegram")
+    server = fake_telegram.serve("127.0.0.1", 0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    channel = replace(TELEGRAM, api_url=f"http://127.0.0.1:{server.server_address[1]}")
+    try:
+        kvitka.name = "Kvitka <Flowers> & Co"
+        kvitka.save()
+        _over(kvitka)
+        receive_pacing(NEXT_DAY, (pacing_row(kvitka.slug, PacingStatus.ON_TRACK, NEXT_DAY),), NOW)
+        with httpx2.Client(timeout=10) as http:
+            relayed = relay.relay(channel, http, lambda: NOW + timedelta(days=1))
+            taken = http.get(f"{channel.api_url}/messages").json()
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    opening, resolution = _notices()
+    assert relayed == relay.Relayed(sent=2)
+    assert [(m["token"], m["chat_id"], m["text"]) for m in taken] == [
+        (BOT_TOKEN, CHAT, opening.payload["text"]),
+        (BOT_TOKEN, CHAT, resolution.payload["text"]),
+    ]
+    assert "Kvitka &lt;Flowers&gt; &amp; Co" in taken[0]["text"]
+
+
+# Delivered when the daily run asks
+
+API_TOKEN = "a-local-token-of-at-least-32-characters"
+
+
+def _ask(bot: BotApi, monkeypatch: pytest.MonkeyPatch, alerts: object = TELEGRAM) -> Any:
+    monkeypatch.setattr(
+        relay, "http_client", lambda: httpx2.Client(transport=httpx2.MockTransport(bot.handle))
+    )
+    with override_settings(ADSPEND_API_TOKEN=API_TOKEN, ADSPEND_ALERTS=alerts):
+        answer = Browser().post(
+            "/api/v1/alerts/deliver",
+            data="{}",
+            content_type="application/json",
+            headers={"Authorization": f"Bearer {API_TOKEN}"},
+        )
+    assert answer.status_code == 200
+    return answer.json()
+
+
+def test_the_daily_runs_request_delivers_what_is_due(
+    kvitka: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _over(kvitka)
+    AlertNotice.objects.update(next_attempt_at=timezone.now())
+    bot = BotApi()
+
+    answer = _ask(bot, monkeypatch)
+
+    assert answer == {"delivering": True, "sent": 1, "given_up": 0, "waiting": 0, "problem": ""}
+    assert len(bot.requests) == 1
+    assert AlertNotice.objects.get().sent_at is not None
+
+
+def test_what_still_waits_is_counted_with_the_oldest_ones_problem(
+    kvitka: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _over(kvitka)
+    AlertNotice.objects.update(next_attempt_at=timezone.now())
+
+    answer = _ask(BotApi(REFUSED), monkeypatch)
+
+    assert answer == {
+        "delivering": True,
+        "sent": 0,
+        "given_up": 0,
+        "waiting": 1,
+        "problem": "Telegram answered 400: Bad Request: chat not found",
+    }
+
+
+def test_a_notice_given_up_answers_its_problem_when_none_waits(
+    kvitka: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _over(kvitka)
+    AlertNotice.objects.update(next_attempt_at=timezone.now(), attempts=relay.MAX_ATTEMPTS - 1)
+
+    answer = _ask(BotApi(REFUSED), monkeypatch)
+
+    assert answer == {
+        "delivering": True,
+        "sent": 0,
+        "given_up": 1,
+        "waiting": 0,
+        "problem": "Telegram answered 400: Bad Request: chat not found",
+    }
+
+
+def test_the_request_starts_nothing_once_its_time_is_up(
+    kvitka: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _over(kvitka)
+    AlertNotice.objects.update(next_attempt_at=timezone.now())
+    monkeypatch.setattr(views, "DELIVERY_BUDGET_S", 0.0)
+    bot = BotApi()
+
+    answer = _ask(bot, monkeypatch)
+
+    assert (answer["sent"], answer["waiting"], bot.requests) == (0, 1, [])
+
+
+def test_where_alerts_stay_on_the_pages_the_request_says_so(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    answer = _ask(BotApi(), monkeypatch, alerts=None)
+
+    assert answer == {"delivering": False, "sent": 0, "given_up": 0, "waiting": 0, "problem": ""}
+
+
 # The command
 
 
@@ -452,7 +673,7 @@ def test_the_command_once_fails_when_a_notice_was_not_delivered(kvitka: Client, 
     ],
 )
 def test_the_command_says_what_it_lacks(
-    alerts: AlertSettings | None, arguments: list[str], message: str
+    alerts: N8nAlerts | None, arguments: list[str], message: str
 ) -> None:
     with override_settings(ADSPEND_ALERTS=alerts), pytest.raises(CommandError, match=message):
         _command(*arguments)

@@ -143,3 +143,19 @@ variable "assistant" {
     error_message = "The assistant is a page of the app: set web = true as well."
   }
 }
+
+variable "alerts_telegram_chat" {
+  description = "The Telegram chat the app posts its alerts to: its number (a group's is negative) or a channel's @name. Empty keeps the alerts on the app's pages. Add the bot's token to its secret first (docs/setup/alerts.md), because the app reads it when it starts."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.alerts_telegram_chat == "" || can(regex("^(-?[0-9]+|@[A-Za-z0-9_]{5,})$", var.alerts_telegram_chat))
+    error_message = "A chat is its number, negative for a group, or a channel's @name."
+  }
+
+  validation {
+    condition     = var.alerts_telegram_chat == "" || var.web
+    error_message = "The alerts are the app's: set web = true as well."
+  }
+}

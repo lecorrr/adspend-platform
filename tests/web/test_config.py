@@ -9,7 +9,14 @@ from types import ModuleType
 import pytest
 
 from adspend.core.errors import ConfigError
-from adspend.web.config import AlertSettings, WebSettings, database_from_url, load_web_settings
+from adspend.web.config import (
+    TELEGRAM_API,
+    N8nAlerts,
+    TelegramAlerts,
+    WebSettings,
+    database_from_url,
+    load_web_settings,
+)
 from adspend.web.pacing.templatetags.display import kopecks, label, percent, share, uah
 
 KEY = "k" * 60
@@ -81,6 +88,21 @@ def test_lists_are_comma_separated(monkeypatch: pytest.MonkeyPatch) -> None:
             "ADSPEND_WEB_ALERTS_URL",
             "http://n8n.example.com/webhook/adspend-alerts",
             "ADSPEND_WEB_ALERTS_URL: .*n8n's webhook is https://, or plain HTTP to localhost",
+        ),
+        (
+            "ADSPEND_WEB_ALERTS_TELEGRAM_TOKEN",
+            "not-a-token",
+            "ADSPEND_WEB_ALERTS_TELEGRAM_TOKEN: .*the bot's token is the one BotFather gave it",
+        ),
+        (
+            "ADSPEND_WEB_ALERTS_TELEGRAM_CHAT",
+            "the team",
+            "ADSPEND_WEB_ALERTS_TELEGRAM_CHAT: .*the chat is its number",
+        ),
+        (
+            "ADSPEND_WEB_ALERTS_TELEGRAM_URL",
+            "http://telegram.example.com",
+            "ADSPEND_WEB_ALERTS_TELEGRAM_URL: .*Telegram's API is https://, or plain HTTP",
         ),
         (
             "ADSPEND_WEB_PROXIES",
@@ -193,10 +215,67 @@ def test_the_signing_key_turns_the_alerts_on(monkeypatch: pytest.MonkeyPatch) ->
     in_docker = WebSettings(_env_file=None).alerts()
 
     assert off is None
-    assert local == AlertSettings("http://127.0.0.1:5678/webhook/adspend-alerts", "s" * 32)
-    assert in_docker is not None
+    assert local == N8nAlerts("http://127.0.0.1:5678/webhook/adspend-alerts", "s" * 32)
+    assert isinstance(in_docker, N8nAlerts)
     assert in_docker.url == "http://n8n:5678/webhook/adspend-alerts"
     assert "s" * 32 not in repr(in_docker)
+
+
+TOKEN = "1234567890:AAtests-only-bot-token-tests-only"
+
+
+def test_the_bots_token_and_chat_send_the_alerts_to_telegram(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ADSPEND_WEB_SECRET_KEY", KEY)
+    monkeypatch.setenv("ADSPEND_WEB_DATABASE_URL", "postgresql://u@h/d")
+    monkeypatch.setenv("ADSPEND_WEB_ALERTS_TELEGRAM_TOKEN", TOKEN)
+    monkeypatch.setenv("ADSPEND_WEB_ALERTS_TELEGRAM_CHAT", "-1001234567890")
+
+    on_cloud = WebSettings(_env_file=None).alerts()
+    monkeypatch.setenv("ADSPEND_WEB_ALERTS_TELEGRAM_URL", "http://fake-telegram:8081/")
+    in_a_test = WebSettings(_env_file=None).alerts()
+
+    assert on_cloud == TelegramAlerts("-1001234567890", TOKEN, TELEGRAM_API)
+    assert in_a_test == TelegramAlerts("-1001234567890", TOKEN, "http://fake-telegram:8081")
+    assert TOKEN not in repr(on_cloud)
+
+
+@pytest.mark.parametrize(
+    ("variables", "message"),
+    [
+        (
+            {
+                "ALERTS_SECRET": "s" * 32,
+                "ALERTS_TELEGRAM_TOKEN": TOKEN,
+                "ALERTS_TELEGRAM_CHAT": "42",
+            },
+            "alerts go to n8n or to Telegram, not both: set ADSPEND_WEB_ALERTS_SECRET or",
+        ),
+        (
+            {"ALERTS_TELEGRAM_TOKEN": TOKEN},
+            "alerts to Telegram need both ADSPEND_WEB_ALERTS_TELEGRAM_TOKEN and",
+        ),
+        (
+            {"ALERTS_TELEGRAM_CHAT": "@adspend_alerts"},
+            "alerts to Telegram need both ADSPEND_WEB_ALERTS_TELEGRAM_TOKEN and",
+        ),
+    ],
+)
+def test_alerts_go_to_one_place_with_all_it_needs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, variables: dict[str, str], message: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ADSPEND_WEB_SECRET_KEY", KEY)
+    monkeypatch.setenv("ADSPEND_WEB_DATABASE_URL", "postgresql://u@h/d")
+    for name, value in variables.items():
+        monkeypatch.setenv(f"ADSPEND_WEB_{name}", value)
+
+    with pytest.raises(ConfigError) as raised:
+        load_web_settings()
+
+    assert str(raised.value).startswith(f"invalid app settings: {message}")
+    assert TOKEN not in str(raised.value)
 
 
 @pytest.fixture

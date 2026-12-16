@@ -266,8 +266,12 @@ def _daily(args: argparse.Namespace, settings: Settings) -> int:
         print(f"{summary}, pacing not sent")
         return 1
     sent = _print_published(loading.publish_pacing(settings, through_day))
-    print(f"{summary}, pacing {_outcome(sent)}")
-    return max(landed, sent)
+    if sent:
+        print(f"{summary}, pacing {_outcome(sent)}")
+        return max(landed, sent)
+    alerted = _print_delivered(loading.deliver_alerts(settings))
+    print(f"{summary}, pacing {_outcome(sent)}, alerts {_outcome(alerted)}")
+    return max(landed, alerted)
 
 
 def _print_accounts(report: IngestReport, settings: Settings) -> int:
@@ -322,6 +326,28 @@ def _print_published(published: loading.Published) -> int:
     if receipt.unknown_clients:
         print(f"     the app does not know {', '.join(receipt.unknown_clients)}")
     return 0
+
+
+def _print_delivered(delivered: loading.Delivered) -> int:
+    last = delivered.last
+    if delivered.error is not None or last is None:
+        print(f"FAIL alerts: {delivered.error}")
+        return 1
+    if not last.delivering:
+        print("ok   alerts: the app keeps them on its pages")
+        return 0
+    if last.waiting == 0 and delivered.given_up == 0:
+        print(f"ok   alerts: {delivered.sent} delivered")
+        return 0
+    counts = f"{delivered.sent} delivered, {last.waiting} waiting, {delivered.given_up} given up"
+    if last.waiting:
+        print(
+            f"FAIL alerts: {counts}: {last.problem or 'no answer yet'}; "
+            "the next run tries the waiting ones again"
+        )
+    else:
+        print(f"FAIL alerts: {counts}: {last.problem}; docs/runbooks/alerts.md sends them again")
+    return 1
 
 
 def _print_landed(landed: loading.Landed, clients: tuple[Client, ...], settings: Settings) -> int:

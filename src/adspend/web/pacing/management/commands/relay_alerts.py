@@ -1,8 +1,10 @@
-"""`adspend-web relay_alerts`: delivers the alert notices to n8n, which posts them to Telegram.
+"""`adspend-web relay_alerts`: delivers the alert notices, to n8n, which posts them to
+Telegram, or straight to Telegram where the app is set up so.
 
 It runs beside the app where n8n does, on this machine, as the notifier service of the compose
 file: a round every few seconds until it is stopped. `--once` delivers what is due and stops,
-for a test or a cron line; it fails when a notice could not be delivered.
+for a test or a cron line; it fails when a notice could not be delivered. On Cloud Run the daily
+run asks the app to deliver instead, through the API.
 """
 
 import signal
@@ -16,12 +18,12 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import close_old_connections
 from django.utils import timezone
 
-from adspend.web.config import AlertSettings
+from adspend.web.config import AlertChannel, N8nAlerts
 from adspend.web.pacing import relay
 
 
 class Command(BaseCommand):
-    help = "Deliver the alert notices to n8n: every few seconds until stopped, or once."
+    help = "Deliver the alert notices: every few seconds until stopped, or once."
 
     def add_arguments(self, parser: ArgumentParser) -> None:
         parser.add_argument(
@@ -32,11 +34,12 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args: Any, **options: Any) -> None:
-        configured: AlertSettings | None = settings.ADSPEND_ALERTS
+        configured: AlertChannel | None = settings.ADSPEND_ALERTS
         if configured is None:
             raise CommandError(
                 "alerts are not sent from here: set ADSPEND_WEB_ALERTS_URL and "
-                "ADSPEND_WEB_ALERTS_SECRET"
+                "ADSPEND_WEB_ALERTS_SECRET for n8n, or ADSPEND_WEB_ALERTS_TELEGRAM_TOKEN and "
+                "ADSPEND_WEB_ALERTS_TELEGRAM_CHAT for Telegram"
             )
         every: float = options["every"]
         if every <= 0:
@@ -50,7 +53,12 @@ class Command(BaseCommand):
         before = {stop: signal.getsignal(stop) for stop in (signal.SIGTERM, signal.SIGINT)}
         for stop in before:
             signal.signal(stop, lambda number, frame: stopping.set())
-        self.stdout.write(f"relaying alert notices to {configured.url} every {every:g} s")
+        where = (
+            configured.url
+            if isinstance(configured, N8nAlerts)
+            else f"Telegram chat {configured.chat}"
+        )
+        self.stdout.write(f"relaying alert notices to {where} every {every:g} s")
         try:
             while True:
                 self._round(configured, lambda: not stopping.is_set())
@@ -61,7 +69,7 @@ class Command(BaseCommand):
             for stop, handler in before.items():
                 signal.signal(stop, handler)
 
-    def _round(self, configured: AlertSettings, keep_going: Callable[[], bool]) -> relay.Relayed:
+    def _round(self, configured: AlertChannel, keep_going: Callable[[], bool]) -> relay.Relayed:
         close_old_connections()
         with relay.http_client() as http:
             relayed = relay.relay(configured, http, timezone.now, keep_going)

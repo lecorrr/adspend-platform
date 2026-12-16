@@ -23,7 +23,7 @@ from django.urls import URLPattern
 from google.auth import crypt
 from google.auth import jwt as google_jwt
 
-from adspend.connectors.app import AppApi, static_token
+from adspend.connectors.app import AlertDelivery, AppApi, static_token
 from adspend.connectors.http import Http, RetryPolicy
 from adspend.core.accounts import parse_accounts_document
 from adspend.core.billing import BillingTerms, parse_billing_terms_document
@@ -168,13 +168,14 @@ def test_with_neither_a_token_nor_callers_configured_nothing_gets_in() -> None:
         ("put", "/api/v1/budgets"),
         ("post", "/api/v1/billing-terms"),
         ("get", "/api/v1/pacing/2026-12-02"),
+        ("put", "/api/v1/alerts/deliver"),
     ],
 )
 def test_each_endpoint_answers_one_method(method: str, path: str) -> None:
     answer = getattr(Browser(), method)(path, headers={"Authorization": f"Bearer {TOKEN}"})
 
     assert answer.status_code == 405
-    assert answer["Allow"] in ("GET", "PUT")
+    assert answer["Allow"] in ("GET", "PUT", "POST")
 
 
 # A new route is closed until it is added here on purpose; health tells nothing of any client.
@@ -198,6 +199,7 @@ def test_every_other_route_wants_a_caller_whatever_the_method(route: URLPattern)
     statuses = {
         browser.get(path).status_code,
         browser.put(path, data="{}", content_type="application/json").status_code,
+        browser.post(path, data="{}", content_type="application/json").status_code,
     }
 
     # Its own method without a credential is 401; the other method is 405 either way.
@@ -371,6 +373,7 @@ async def test_the_jobs_api_client_and_the_app_understand_each_other() -> None:
             (kvitka,) = await api.clients()
             budgets = await api.budgets()
             receipt = await api.publish_pacing(DAY, (pacing_row("kvitka", PacingStatus.OVER),))
+            delivery = await api.deliver_alerts()
         snapshots, kinds = await stored()
     finally:
         await sync_to_async(connections.close_all)()
@@ -383,6 +386,8 @@ async def test_the_jobs_api_client_and_the_app_understand_each_other() -> None:
     assert budgets == (Budget("kvitka", MONTH, 650_000_500_000),)
     assert (receipt.clients, receipt.alerts_opened, receipt.alerts_open) == (1, 1, 1)
     assert (snapshots, kinds) == (1, ["over"])
+    # These tests' app keeps its alerts on its pages.
+    assert delivery == AlertDelivery(delivering=False, sent=0, given_up=0, waiting=0, problem="")
 
 
 def test_an_account_the_rules_refuse_is_reported_not_sent(kvitka: Client) -> None:
