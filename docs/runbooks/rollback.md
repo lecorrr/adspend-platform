@@ -29,8 +29,8 @@ The same commands with `adspend-mcp` roll the MCP server back.
 
 ## The daily job
 
-The registry keeps the two newest images of each kind, tagged with their commit. The previous
-release's image, by its tag:
+The registry keeps the two newest images of each kind, tagged with their commit, and deletes the
+others once they are a day old. The previous release's image, by its tag:
 
 ```sh
 gcloud artifacts docker images describe "$REGION-docker.pkg.dev/$PROJECT/adspend/adspend:$(git rev-list -n 1 v0.6.0)" --format='value(image_summary.fully_qualified_digest)'

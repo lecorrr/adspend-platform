@@ -33,6 +33,9 @@ uses [semantic versioning](https://semver.org/).
   the setup's import of the signing key and the bot stopped with "No active encryption key
   found" on a new volume. There the setup now starts n8n once, where only its own container
   reaches it, waits until it is ready and stops it, then imports again.
+- Artifact Registry deletes an image once it is a day old unless it is one of the two newest of
+  its kind, the one that runs and the one before it. Waiting a week kept five of each after a busy
+  week.
 
 ## [0.8.0] - 2026-12-16
 

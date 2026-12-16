@@ -9,14 +9,16 @@ resource "google_artifact_registry_repository" "images" {
   description   = "Images of the daily job, one per release."
   format        = "DOCKER"
 
-  # The free tier holds 0.5 GB: keep the image that runs and the one before it, for a rollback.
+  # The free tier holds 0.5 GB. Keep the two newest images of each kind, the one that runs and
+  # the one before it for a rollback, and delete every other once it is a day old: waiting a week
+  # kept five of each after a busy week in December 2026.
   cleanup_policy_dry_run = false
   cleanup_policies {
-    id     = "delete-after-a-week"
+    id     = "delete-after-a-day"
     action = "DELETE"
     condition {
       tag_state  = "ANY"
-      older_than = "7d"
+      older_than = "1d"
     }
   }
   cleanup_policies {
