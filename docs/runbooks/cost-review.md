@@ -11,10 +11,18 @@ active, and a payment card expires.
 1. **Last month's bill.** In the console, Billing, Reports: last month, grouped by service, with
    credits excluded so that a free-tier credit hides nothing. Every line above zero is explained in
    the month's note.
-2. **Artifact Registry**, against its free 0.5 GB:
+2. **Artifact Registry**, against its free 0.5 GB. `gcloud` prints the size as a line of its
+   own, `Repository Size`, and not as a field that `--format` can pick:
 
    ```sh
-   gcloud artifacts repositories describe adspend --location="$REGION" --project="$PROJECT" --format='value(sizeBytes)'
+   gcloud artifacts repositories describe adspend --location="$REGION" --project="$PROJECT" 2>&1 | grep 'Repository Size'
+   ```
+
+   The two versions of each image that the registry keeps come to about 0.7 GB. More than two of
+   an image a day after the last release means its cleanup is not working:
+
+   ```sh
+   gcloud artifacts docker images list "$REGION-docker.pkg.dev/$PROJECT/adspend" --format='value(package)' | sort | uniq -c
    ```
 
 3. **BigQuery**, the bytes billed by the last 30 days' queries, against the free 1 TiB a month:
