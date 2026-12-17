@@ -5,7 +5,7 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [0.9.0] - 2026-12-16
+## [0.9.0] - 2026-12-17
 
 Four items off the tech-debt list. The app on Google Cloud sends its alerts to Telegram itself,
 when the daily run asks. Its database has a restore drill, whose first run had a copy of
