@@ -598,10 +598,11 @@ and the staff's sign-ins to the app.
   bypasses it; release tags `v*`, which deploy, cannot be moved or deleted. The watchdog's token
   may read the code and write issues, nothing more, and every workflow's default token reads only.
 - **Supply chain:** dependencies install from `uv.lock`, the Terraform provider from its lock
-  file, the base images by digest, CI actions are pinned to commit SHAs (a test keeps them so),
-  `pip-audit` checks everything the images install, and checkov checks the Terraform and the
-  workflows on every push. Dependabot proposes updates weekly, only for releases a week old, so a
-  poisoned release is usually pulled before it reaches a pull request.
+  file, every image by digest (the base images, the local stack's and so CI's), CI actions are
+  pinned to commit SHAs (tests keep both so), `pip-audit` checks everything the images install,
+  and checkov checks the Terraform and the workflows on every push. Dependabot proposes updates
+  weekly, only for releases a week old, so a poisoned release is usually pulled before it reaches
+  a pull request.
 
 ## Extending
 

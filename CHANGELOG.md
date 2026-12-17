@@ -5,6 +5,14 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-16
+
+Four items off the tech-debt list. The app on Google Cloud sends its alerts to Telegram itself,
+when the daily run asks. Its database has a restore drill, whose first run had a copy of
+production ready to read in seven seconds. The app and the jobs read their secrets at pinned
+versions, and every image is pinned by digest, while the registry keeps only the two newest of
+each kind. n8n moves to 3.5.
+
 ### Added
 
 - Alerts from the app on Google Cloud. Given a chat (`alerts_telegram_chat` in Terraform) and a
@@ -13,7 +21,6 @@ uses [semantic versioning](https://semver.org/).
   The daily run asks for the delivery through `POST /api/v1/alerts/deliver` right after it sends
   the day's pacing, asks again after 1, 2 and 4 minutes while notices wait, and fails when some
   still do. The bot's token is kept out of every log line and error.
-
 - A restore drill for the app's database, `make restore-drill`. It reads every table of
   production in one snapshot, has Neon's API make a branch of production as it was at that
   moment, checks that the branch holds the same tables and rows, times each step and deletes the
@@ -33,6 +40,13 @@ uses [semantic versioning](https://semver.org/).
   the setup's import of the signing key and the bot stopped with "No active encryption key
   found" on a new volume. There the setup now starts n8n once, where only its own container
   reaches it, waits until it is ready and stops it, then imports again.
+- Artifact Registry deletes an image once it is a day old unless it is one of the two newest of
+  its kind, the one that runs and the one before it. Waiting a week kept five of each after a busy
+  week.
+- The local stack's images are pinned by digest under their tags, and CI takes its Postgres from
+  `compose.yaml` with `make db` instead of a service container, so an image that changes under
+  its tag reaches neither without a pull request. Dependabot moves the tag and the digest
+  together, a rebuilt image of the same tag included.
 
 ## [0.8.0] - 2026-12-16
 
@@ -380,7 +394,8 @@ Google Cloud reports a stopped project the next morning.
 - A Docker image and a Compose stack, and CI with lint, import rules, strict types, tests,
   branch coverage, a dependency audit and a Docker run.
 
-[Unreleased]: https://github.com/lecorrr/adspend-platform/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/lecorrr/adspend-platform/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/lecorrr/adspend-platform/releases/tag/v0.9.0
 [0.8.0]: https://github.com/lecorrr/adspend-platform/releases/tag/v0.8.0
 [0.7.0]: https://github.com/lecorrr/adspend-platform/releases/tag/v0.7.0
 [0.6.0]: https://github.com/lecorrr/adspend-platform/releases/tag/v0.6.0

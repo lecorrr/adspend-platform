@@ -16,24 +16,16 @@ jobs:
   check:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    # The app's tests run against Postgres, the major version Neon runs.
-    services:
-      postgres:
-        image: postgres:18-alpine
-        env:
-          POSTGRES_USER: adspend
-          POSTGRES_PASSWORD: adspend
-          POSTGRES_DB: adspend
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready --host 127.0.0.1 --username adspend"
-          --health-interval 2s --health-timeout 3s --health-retries 30
     env:
-      ADSPEND_TEST_DATABASE_URL: postgresql://adspend:adspend@localhost:5432/adspend
+      ADSPEND_TEST_DATABASE_URL: postgresql://adspend:adspend@127.0.0.1:5432/adspend
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The app's tests run against Postgres, the major version Neon runs, from compose.yaml:
+      # there its image is pinned by digest, which Dependabot moves.
+      - name: Postgres
+        run: make db
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.10"
@@ -46,21 +38,12 @@ jobs:
   transform:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    services:
-      postgres:
-        image: postgres:18-alpine
-        env:
-          POSTGRES_USER: adspend
-          POSTGRES_PASSWORD: adspend
-          POSTGRES_DB: adspend
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready --host 127.0.0.1 --username adspend"
-          --health-interval 2s --health-timeout 3s --health-retries 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Postgres
+        run: make db
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.10"
@@ -76,7 +59,7 @@ jobs:
       - name: The app with the demo clients, and the daily run taking them from it
         env:
           ADSPEND_WEB_SECRET_KEY: ci-only-key-ci-only-key-ci-only-key-ci-only-key-ci-only
-          ADSPEND_WEB_DATABASE_URL: postgresql://adspend:adspend@localhost:5432/adspend
+          ADSPEND_WEB_DATABASE_URL: postgresql://adspend:adspend@127.0.0.1:5432/adspend
           ADSPEND_WEB_HTTPS: "false"
           ADSPEND_WEB_STATIC_MANIFEST: "false"
           ADSPEND_WEB_API_TOKEN: ci-only-token-ci-only-token-ci-only

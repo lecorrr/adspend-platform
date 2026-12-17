@@ -5,7 +5,8 @@
 # docs/runbooks/secrets.md says how to add a version and move to it.
 locals {
   secret_versions = {
-    "adspend-web-database-url" = 1
-    "adspend-web-secret-key"   = 1
+    "adspend-web-database-url"      = 1
+    "adspend-web-secret-key"        = 1
+    "adspend-alerts-telegram-token" = 1
   }
 }

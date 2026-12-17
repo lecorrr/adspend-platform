@@ -489,8 +489,8 @@ not. Every morning a GitHub workflow asks the same, and keeps an incident issue 
 runbook to start from; GitHub has been starting it many hours late, so the e-mail is the alert
 ([decision record 10](docs/adr/0010-an-uptime-monitor-for-the-morning-alert.md)). Dependabot
 proposes updates every Monday for the Python packages, the actions, the base images, the local
-stack and the Terraform providers, taking only releases at least a week old; the base images are
-pinned by digest. Once a quarter `make restore-drill` restores the app's database at Neon into a
+stack and the Terraform providers, taking only releases at least a week old; every image the
+builds, the local stack and CI pull is pinned by digest. Once a quarter `make restore-drill` restores the app's database at Neon into a
 branch, as it was at the moment of a snapshot of production, and checks that every table holds
 the same rows ([restore](docs/runbooks/restore.md)).
 

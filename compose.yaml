@@ -53,7 +53,7 @@ services:
   # The app's database, for `make web`, the app's tests and the app in Docker; Neon runs the
   # same major version.
   postgres:
-    image: postgres:18-alpine
+    image: postgres:18-alpine@sha256:5a7b763f3942d5a6fb42d1d966db8b86de69dfb6ebe7a95670231bc110622a9d
     environment:
       POSTGRES_USER: adspend
       POSTGRES_PASSWORD: adspend
@@ -129,7 +129,7 @@ services:
   # Docker Hub, and not n8n's own registry, docker.n8n.io. Every image is written out in full,
   # not through a YAML anchor, because Dependabot edits image lines as text.
   n8n:
-    image: n8nio/n8n:3.5.3
+    image: n8nio/n8n:3.5.3@sha256:73d85edc6dac487862229d38374895863f83256059500002ecda47114e498636
     environment: &n8n-environment
       GENERIC_TIMEZONE: Europe/Kyiv
       TZ: Europe/Kyiv
@@ -168,7 +168,7 @@ services:
   # On a new volume it first starts n8n once, inside this container: n8n 3 encrypts credentials
   # with a key that only its server makes, the first time it starts.
   n8n-setup:
-    image: n8nio/n8n:3.5.3
+    image: n8nio/n8n:3.5.3@sha256:73d85edc6dac487862229d38374895863f83256059500002ecda47114e498636
     entrypoint: ["node", "/setup/setup.mjs"]
     environment:
       <<: *n8n-environment
@@ -204,7 +204,7 @@ services:
   # here when ADSPEND_TELEGRAM_BASE_URL=http://fake-telegram:8081.
   fake-telegram:
     <<: *hardened
-    image: python:3.13-slim-trixie
+    image: python:3.13-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
     command: ["python", "/fake/fake_telegram.py", "--host", "0.0.0.0", "--port", "8081"]
     volumes:
       - ./scripts/fake_telegram.py:/fake/fake_telegram.py:ro
@@ -225,7 +225,7 @@ services:
   # tests in CI, on http://127.0.0.1:8080. Its site is "frontend"; Administrator's password is
   # ERPNEXT_ADMIN_PASSWORD, "admin" unless set, and scripts/erpnext_dev_site.py sets it up.
   erpnext:
-    image: frappe/erpnext:v16.62.0
+    image: frappe/erpnext:v16.62.0@sha256:142d881a520427c78bade094e4598a7cc183d0d0d6918f34cabfd9548e32ce64
     command: ["nginx-entrypoint.sh"]
     environment:
       BACKEND: erpnext-backend:8000
@@ -258,7 +258,7 @@ services:
     profiles: [erpnext]
 
   erpnext-backend:
-    image: frappe/erpnext:v16.62.0
+    image: frappe/erpnext:v16.62.0@sha256:142d881a520427c78bade094e4598a7cc183d0d0d6918f34cabfd9548e32ce64
     volumes:
       - erpnext-sites:/home/frappe/frappe-bench/sites
     depends_on:
@@ -269,7 +269,7 @@ services:
     profiles: [erpnext]
 
   erpnext-websocket:
-    image: frappe/erpnext:v16.62.0
+    image: frappe/erpnext:v16.62.0@sha256:142d881a520427c78bade094e4598a7cc183d0d0d6918f34cabfd9548e32ce64
     command: ["node", "/home/frappe/frappe-bench/apps/frappe/socketio.js"]
     environment:
       FRAPPE_REDIS_CACHE: redis://erpnext-redis-cache:6379
@@ -285,7 +285,7 @@ services:
 
   # Writes where the database and Redis are into the sites' common configuration.
   erpnext-configurator:
-    image: frappe/erpnext:v16.62.0
+    image: frappe/erpnext:v16.62.0@sha256:142d881a520427c78bade094e4598a7cc183d0d0d6918f34cabfd9548e32ce64
     entrypoint: ["bash", "-c"]
     command:
       - >
@@ -303,7 +303,7 @@ services:
 
   # Creates the site with ERPNext installed, once: a few minutes on the first start.
   erpnext-site:
-    image: frappe/erpnext:v16.62.0
+    image: frappe/erpnext:v16.62.0@sha256:142d881a520427c78bade094e4598a7cc183d0d0d6918f34cabfd9548e32ce64
     entrypoint: ["bash", "-c"]
     command:
       - >
@@ -331,7 +331,7 @@ services:
     profiles: [erpnext]
 
   erpnext-db:
-    image: mariadb:11.8
+    image: mariadb:11.8@sha256:2b25eed044d8a905fc485627cd479a424b44561ae5f5a39b63cc3e89edbb20d8
     command:
       - --character-set-server=utf8mb4
       - --collation-server=utf8mb4_unicode_ci
@@ -352,14 +352,14 @@ services:
     profiles: [erpnext]
 
   erpnext-redis-cache:
-    image: redis:6.2-alpine
+    image: redis:6.2-alpine@sha256:3f9c6e23ed6bea3b41d0ef709fc164c1a0b7c00d5a21a60e0e9c33ada5496881
     security_opt: ["no-new-privileges:true"]
     logging: *logging
     restart: unless-stopped
     profiles: [erpnext]
 
   erpnext-redis-queue:
-    image: redis:6.2-alpine
+    image: redis:6.2-alpine@sha256:3f9c6e23ed6bea3b41d0ef709fc164c1a0b7c00d5a21a60e0e9c33ada5496881
     volumes:
       - erpnext-redis-queue:/data
     security_opt: ["no-new-privileges:true"]
