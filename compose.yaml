@@ -129,7 +129,7 @@ services:
   # Docker Hub, and not n8n's own registry, docker.n8n.io. Every image is written out in full,
   # not through a YAML anchor, because Dependabot edits image lines as text.
   n8n:
-    image: n8nio/n8n:3.6.0@sha256:6e7c9eea59389c901c62f32fa1ff7485bf111d5d197d787ec4c4e82aa0575a3d
+    image: n8nio/n8n:3.6.2@sha256:e6d17232954915cb69d6dbba17286bdb108a427ea31e550e0dc17dbb4f0f6f14
     environment: &n8n-environment
       GENERIC_TIMEZONE: Europe/Kyiv
       TZ: Europe/Kyiv
@@ -168,7 +168,7 @@ services:
   # On a new volume it first starts n8n once, inside this container: n8n 3 encrypts credentials
   # with a key that only its server makes, the first time it starts.
   n8n-setup:
-    image: n8nio/n8n:3.6.0@sha256:6e7c9eea59389c901c62f32fa1ff7485bf111d5d197d787ec4c4e82aa0575a3d
+    image: n8nio/n8n:3.6.2@sha256:e6d17232954915cb69d6dbba17286bdb108a427ea31e550e0dc17dbb4f0f6f14
     entrypoint: ["node", "/setup/setup.mjs"]
     environment:
       <<: *n8n-environment
