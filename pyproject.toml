@@ -16,7 +16,7 @@ dependencies = [
 [project.optional-dependencies]
 # The fake ad platforms server: local development, tests and demo environments.
 fakeads = [
-    "fastapi>=0.165,<0.167",
+    "fastapi>=0.165,<0.169",
     "uvicorn>=0.38,<1",
 ]
 # The landing tables in BigQuery and the raw archive in Cloud Storage.
