@@ -225,7 +225,7 @@ services:
   # tests in CI, on http://127.0.0.1:8080. Its site is "frontend"; Administrator's password is
   # ERPNEXT_ADMIN_PASSWORD, "admin" unless set, and scripts/erpnext_dev_site.py sets it up.
   erpnext:
-    image: frappe/erpnext:v16.62.0@sha256:142d881a520427c78bade094e4598a7cc183d0d0d6918f34cabfd9548e32ce64
+    image: frappe/erpnext:v16.63.0@sha256:d31ab07d6642c6e4516daf3e0cb20fc23f833b3173c2426e3026f05a27c04e2b
     command: ["nginx-entrypoint.sh"]
     environment:
       BACKEND: erpnext-backend:8000
@@ -258,7 +258,7 @@ services:
     profiles: [erpnext]
 
   erpnext-backend:
-    image: frappe/erpnext:v16.62.0@sha256:142d881a520427c78bade094e4598a7cc183d0d0d6918f34cabfd9548e32ce64
+    image: frappe/erpnext:v16.63.0@sha256:d31ab07d6642c6e4516daf3e0cb20fc23f833b3173c2426e3026f05a27c04e2b
     volumes:
       - erpnext-sites:/home/frappe/frappe-bench/sites
     depends_on:
@@ -269,7 +269,7 @@ services:
     profiles: [erpnext]
 
   erpnext-websocket:
-    image: frappe/erpnext:v16.62.0@sha256:142d881a520427c78bade094e4598a7cc183d0d0d6918f34cabfd9548e32ce64
+    image: frappe/erpnext:v16.63.0@sha256:d31ab07d6642c6e4516daf3e0cb20fc23f833b3173c2426e3026f05a27c04e2b
     command: ["node", "/home/frappe/frappe-bench/apps/frappe/socketio.js"]
     environment:
       FRAPPE_REDIS_CACHE: redis://erpnext-redis-cache:6379
@@ -285,7 +285,7 @@ services:
 
   # Writes where the database and Redis are into the sites' common configuration.
   erpnext-configurator:
-    image: frappe/erpnext:v16.62.0@sha256:142d881a520427c78bade094e4598a7cc183d0d0d6918f34cabfd9548e32ce64
+    image: frappe/erpnext:v16.63.0@sha256:d31ab07d6642c6e4516daf3e0cb20fc23f833b3173c2426e3026f05a27c04e2b
     entrypoint: ["bash", "-c"]
     command:
       - >
@@ -303,7 +303,7 @@ services:
 
   # Creates the site with ERPNext installed, once: a few minutes on the first start.
   erpnext-site:
-    image: frappe/erpnext:v16.62.0@sha256:142d881a520427c78bade094e4598a7cc183d0d0d6918f34cabfd9548e32ce64
+    image: frappe/erpnext:v16.63.0@sha256:d31ab07d6642c6e4516daf3e0cb20fc23f833b3173c2426e3026f05a27c04e2b
     entrypoint: ["bash", "-c"]
     command:
       - >
