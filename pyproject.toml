@@ -16,7 +16,7 @@ dependencies = [
 [project.optional-dependencies]
 # The fake ad platforms server: local development, tests and demo environments.
 fakeads = [
-    "fastapi>=0.165,<0.167",
+    "fastapi>=0.165,<0.169",
     "uvicorn>=0.38,<1",
 ]
 # The landing tables in BigQuery and the raw archive in Cloud Storage.
@@ -27,7 +27,7 @@ gcp = [
 # The dbt models on the local DuckDB file.
 transform = [
     "dbt-core>=1.12.7,<1.13",
-    "dbt-duckdb>=1.11.1,<1.12",
+    "dbt-duckdb>=1.11.1,<1.13",
 ]
 # The dbt models on BigQuery. Installed only where they run there: dbt-bigquery brings the
 # Vertex AI, pandas and Arrow clients, about 90 more packages.
